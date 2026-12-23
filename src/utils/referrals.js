@@ -442,17 +442,21 @@ export const releaseFreeSession = async (consultationId, { creditId } = {}) => {
 
 /** Take back a credit's unused sessions. Sessions already used stay free. */
 export const revokeCredit = async (creditId, { adminId, reason, now = new Date() }) => {
-  const result = await ReferralCredit.updateOne({ _id: creditId, status: 'active' }, [
-    {
-      $set: {
-        status: 'revoked',
-        revokedAt: now,
-        revokedBy: adminId,
-        revokeReason: reason,
-        sessionsRevoked: { $max: [0, { $subtract: ['$sessionsGranted', '$sessionsUsed'] }] },
+  const result = await ReferralCredit.updateOne(
+    { _id: creditId, status: 'active' },
+    [
+      {
+        $set: {
+          status: 'revoked',
+          revokedAt: now,
+          revokedBy: adminId,
+          revokeReason: reason,
+          sessionsRevoked: { $max: [0, { $subtract: ['$sessionsGranted', '$sessionsUsed'] }] },
+        },
       },
-    },
-  ]);
+    ],
+    { updatePipeline: true },
+  );
   if (!result.modifiedCount) {
     const exists = await ReferralCredit.exists({ _id: creditId });
     if (!exists) throw new ReferralError('Credit not found', 404, 'NOT_FOUND');

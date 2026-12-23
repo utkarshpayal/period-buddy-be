@@ -92,7 +92,7 @@ export const statusForPublished = (isPublished, currentStatus) => {
   return currentStatus === blogStatusEnum.ARCHIVED ? blogStatusEnum.ARCHIVED : blogStatusEnum.DRAFT;
 };
 
-blogSchema.pre('save', function (next) {
+blogSchema.pre('save', function () {
   const publishedChanged = this.isNew || this.isModified('isPublished');
   const statusChanged = this.isModified('status');
   if (this.isNew) {
@@ -108,7 +108,6 @@ blogSchema.pre('save', function (next) {
   if (this.isNew || this.isModified('content') || !(this.readTimeMinutes > 0)) {
     this.readTimeMinutes = readingMinutes(this.content, this.readTimeMinutes);
   }
-  next();
 });
 
 const UPDATE_OPERATORS = ['$set', '$setOnInsert'];
@@ -174,9 +173,8 @@ blogSchema.pre(['findOneAndUpdate', 'updateOne'], async function () {
 
 // A bulk write can't look at each post's own date, so it doesn't fill
 // `publishedAt`; the read side falls back to `createdAt`.
-blogSchema.pre('updateMany', function (next) {
+blogSchema.pre('updateMany', function () {
   normalizeBlogUpdate(this.getUpdate());
-  next();
 });
 
 /**

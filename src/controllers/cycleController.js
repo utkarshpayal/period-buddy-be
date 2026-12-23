@@ -569,14 +569,18 @@ export const deleteCycleLog = async (req, res, next) => {
       .lean();
     const currentStreak = calculateTrackingStreak(recentLogs, clientTodayKey);
 
-    await User.findByIdAndUpdate(req.userId, [
-      {
-        $set: {
-          streakCount: currentStreak,
-          walletBalance: { $max: [0, { $subtract: [{ $ifNull: ['$walletBalance', 0] }, 5] }] },
+    await User.findByIdAndUpdate(
+      req.userId,
+      [
+        {
+          $set: {
+            streakCount: currentStreak,
+            walletBalance: { $max: [0, { $subtract: [{ $ifNull: ['$walletBalance', 0] }, 5] }] },
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true },
+    );
 
     logger.info('cycle_log_deleted', {
       action: 'cycle_log_deleted',

@@ -209,25 +209,29 @@ export const scrubCommunityFootprint = async (userId, { dropReports = false } = 
   await CommunityPost.updateMany({ userId: uid, isActive: true }, { isActive: false });
 
   // Comments are embedded; filter them out and recount in one pipeline update.
-  await CommunityPost.updateMany({ 'comments.userId': uid }, [
-    {
-      $set: {
-        comments: {
-          $filter: { input: '$comments', cond: { $ne: ['$$this.userId', uid] } },
-        },
-      },
-    },
-    {
-      $set: {
-        commentCount: { $size: '$comments' },
-        expertAnswerCount: {
-          $size: {
-            $filter: { input: '$comments', cond: { $gt: ['$$this.expert.doctorId', null] } },
+  await CommunityPost.updateMany(
+    { 'comments.userId': uid },
+    [
+      {
+        $set: {
+          comments: {
+            $filter: { input: '$comments', cond: { $ne: ['$$this.userId', uid] } },
           },
         },
       },
-    },
-  ]);
+      {
+        $set: {
+          commentCount: { $size: '$comments' },
+          expertAnswerCount: {
+            $size: {
+              $filter: { input: '$comments', cond: { $gt: ['$$this.expert.doctorId', null] } },
+            },
+          },
+        },
+      },
+    ],
+    { updatePipeline: true },
+  );
 
   await CommunityPost.updateMany(
     { likedBy: uid },
