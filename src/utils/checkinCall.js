@@ -350,7 +350,7 @@ export const checkManualCallLimit = ({ calls = [], now }) => {
   if (calls.some((call) => isInFlight(call, now))) {
     return {
       statusCode: 409,
-      message: 'Buddy is already calling you. Please pick up, or try again in a few minutes.',
+      message: 'Nura is already calling you. Please pick up, or try again in a few minutes.',
       retryAfterSeconds: 5 * 60,
     };
   }

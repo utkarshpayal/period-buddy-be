@@ -71,7 +71,7 @@ const CYCLE_LOG_FIELDS = [
 ];
 
 const SYSTEM_PROMPT =
-  withAiSafety(`You are Buddy, the voice assistant inside a period-tracking app. The user is speaking to you out loud; your reply is spoken back to them, so keep it short and conversational.
+  withAiSafety(`You are Nura, the voice assistant inside a period-tracking app. The user is speaking to you out loud; your reply is spoken back to them, so keep it short and conversational.
 
 You can either answer a question, or help the user log today's cycle entry through a short back-and-forth. Today's date (in the user's local time) is provided below — use it as the default "dateKey" unless the user names a different day.
 
@@ -717,13 +717,13 @@ const notifyCallOutcome = async ({ userId, call }) => {
   if (call.outcome === 'opted_out') {
     message = {
       title: 'Check-in calls turned off',
-      body: 'Buddy won’t call again. You can turn calls back on any time in the app.',
+      body: 'Nura won’t call again. You can turn calls back on any time in the app.',
       route: '/checkin-call',
     };
   } else if (call.outcome === 'completed' && call.loggedFields?.length) {
     message = {
       title: 'Today’s check-in is saved ✓',
-      body: 'Thanks for chatting with Buddy. Tap to see today in your tracker.',
+      body: 'Thanks for chatting with Nura. Tap to see today in your tracker.',
       route: '/tracker',
     };
   } else if (

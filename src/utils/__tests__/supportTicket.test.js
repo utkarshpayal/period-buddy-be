@@ -35,6 +35,7 @@ test('categories match the app chips', () => {
     'payments',
     'consultation',
     'bug',
+    'feedback',
     'other',
   ]);
 });

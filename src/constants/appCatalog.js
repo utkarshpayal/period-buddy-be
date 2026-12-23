@@ -32,7 +32,7 @@ export const TILE_COLOR_KEYS = [
 /** large = full-width row, small = half-width grid tile. */
 export const FEATURE_SIZES = ['small', 'large'];
 // Today's app shows these as full-width rows; everything else is a grid tile.
-const LARGE_BY_DEFAULT = new Set(['nuraAi', 'healthConcerns', 'consultation']);
+const LARGE_BY_DEFAULT = new Set(['nuraAi', 'healthConcerns', 'consultation', 'community']);
 
 export const FEATURE_CATALOG = [
   // Care & Insights
@@ -92,8 +92,8 @@ export const FEATURE_CATALOG = [
   },
   {
     key: 'consultation',
-    title: 'Talk to a gynecologist',
-    description: 'Private consult, secure chat & video call',
+    title: 'Talk to a gynaecologist',
+    description: 'Private video consult and chat',
     icon: 'chatbubbles-outline',
     route: '/(app)/consultation',
     placement: 'care_hub',
@@ -137,9 +137,18 @@ export const FEATURE_CATALOG = [
     colorKey: 'secondary',
   },
   {
+    key: 'schemes',
+    title: 'Government schemes',
+    description: 'Health benefits you may get',
+    icon: 'ribbon-outline',
+    route: '/(app)/government-schemes',
+    placement: 'wellness_hub',
+    colorKey: 'gold',
+  },
+  {
     key: 'checkinCall',
     title: 'Check-in Call',
-    description: 'Buddy calls you, hands-free',
+    description: 'Nura calls you, hands-free',
     icon: 'call-outline',
     route: '/(app)/checkin-call',
     placement: 'wellness_hub',
@@ -200,23 +209,33 @@ export const FEATURE_CATALOG = [
     placement: 'explore_hub',
     colorKey: 'secondary',
   },
-  // Gen Z pack — on Home's Shortcuts block by default
+  // Was a tab in the app; Care took its place.
+  {
+    key: 'community',
+    title: 'Community',
+    description: 'Ask, share and get doctor answers',
+    icon: 'people-outline',
+    route: '/(app)/(dashboard)/community',
+    placement: 'explore_hub',
+    colorKey: 'accent',
+  },
+  // Gen Z pack — Explore's "Just for fun" by default (Home stays about the cycle)
   {
     key: 'wrapped',
     title: 'Cycle Wrapped',
     description: 'Your month, story-style',
     icon: 'albums-outline',
     route: '/(app)/wrapped',
-    placement: 'home',
+    placement: 'explore_hub',
     colorKey: 'rose',
   },
   {
     key: 'cycleEra',
     title: 'Your Era',
-    description: 'Phase vibes & cycle syncing',
+    description: 'Your phase and tips for it',
     icon: 'planet-outline',
     route: '/(app)/era',
-    placement: 'home',
+    placement: 'explore_hub',
     colorKey: 'lavender',
   },
   {
@@ -225,16 +244,16 @@ export const FEATURE_CATALOG = [
     description: 'Collect them all',
     icon: 'trophy-outline',
     route: '/(app)/badges',
-    placement: 'home',
+    placement: 'explore_hub',
     colorKey: 'gold',
   },
   {
     key: 'circles',
     title: 'Bestie Circles',
-    description: 'Your squad, your vibes',
+    description: 'Share with close friends',
     icon: 'people-circle-outline',
     route: '/(app)/circles',
-    placement: 'home',
+    placement: 'explore_hub',
     colorKey: 'mint',
   },
 ].map((f, i) => ({ size: LARGE_BY_DEFAULT.has(f.key) ? 'large' : 'small', ...f, order: i }));
@@ -249,16 +268,20 @@ const heading = (dflt) => ({ label: 'Heading', default: dflt, max: 40 });
  * (banners with placement home_top / home_middle), so ads can be moved
  * around like any other section. `text` marks a block with editable text.
  */
+// The cycle card first, then this week and one-tap logging, then a way to a
+// doctor. Stats come last; each person's default Home layout hides them
+// (they can turn them on in Customize Home).
 export const HOME_SECTIONS = [
-  { key: 'statPills', label: 'Streak & points' },
-  { key: 'weekStrip', label: 'Week strip' },
-  { key: 'promo_top', label: 'Promo banners (top slot)' },
   { key: 'phaseHero', label: 'Cycle phase card' },
+  { key: 'weekStrip', label: 'Week strip' },
   { key: 'quickActions', label: 'Quick log actions' },
-  { key: 'promo_middle', label: 'Promo banners (middle slot)' },
+  { key: 'promo_top', label: 'Promo banners (top slot)' },
+  { key: 'careCta', label: 'Talk to a gynaecologist card' },
   { key: 'insights', label: 'Insights carousel', text: heading('Insights') },
   { key: 'moreForYou', label: 'More for you (hubs)', text: heading('More for you') },
+  { key: 'promo_middle', label: 'Promo banners (middle slot)' },
   { key: 'shortcuts', label: 'Shortcuts (features placed on Home)' },
+  { key: 'statPills', label: 'Stats (streak, days tracked…)' },
 ].map((s, i) => ({ ...s, order: i }));
 
 export const HOME_SECTION_KEYS = HOME_SECTIONS.map((s) => s.key);
@@ -281,9 +304,14 @@ export const SCREEN_SECTIONS = Object.fromEntries(
     profile: [
       { key: 'identity', label: 'Photo, name & Edit profile', required: true },
       { key: 'completeProfile', label: 'Complete your profile nudge' },
-      { key: 'stats', label: 'Stats (days tracked, points, streak)' },
-      { key: 'account', label: 'Your account', required: true, text: heading('Your account') },
-      { key: 'preferences', label: 'Preferences', required: true, text: heading('Preferences') },
+      { key: 'stats', label: 'Stats (days tracked, streak)' },
+      {
+        key: 'account',
+        label: 'Plan & your health',
+        required: true,
+        text: heading('Your health'),
+      },
+      { key: 'preferences', label: 'App settings', required: true, text: heading('App') },
       {
         key: 'privacyHelp',
         label: 'Privacy & help',
