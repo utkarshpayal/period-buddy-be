@@ -53,6 +53,7 @@ Standard error wrapper:
 | Hygiene and sexual wellbeing | `/api/wellbeing/*` |
 | Content management web app | `/api/content/*` |
 | Help & support tickets | `/api/support/*`, admin `/api/admin/support/*` |
+| Nura Together (website couples game) | `/api/together/*` + WebSocket `/together` |
 
 ## Health
 
@@ -625,6 +626,25 @@ Response:
 }
 ```
 
+### POST `/api/cycle/import`
+
+Day logs exported from another period app. The app reads the Clue or Flo export on the phone (`lib/cycleImport.ts`) and sends plain day logs; the server never sees the other app's file.
+
+```json
+{
+  "source": "clue",
+  "logs": [
+    { "dateKey": "2026-10-01", "flow": "medium", "symptoms": ["cramps"], "moods": ["moodSwings"] }
+  ]
+}
+```
+
+- `source`: `clue` or `flo`. `logs`: 1–5000 days, each with a `dateKey` and any of `flow`, `mood`/`moods`, `energy`, `symptoms`, `isIntimate`, `sleepHours`, `weight`, `temperature`, `medication`, `digestion`/`digestions`, `skin`/`skins`, `discharge`, `exercise`, with the same values as `POST /api/cycle/log`. Anything else (unknown fields or values, notes, invalid or future dates, days with nothing left) is dropped; repeated dates are merged. Today is the caller's local date (`X-Timezone-Offset`).
+- New days are inserted. A day already logged in Nura only gets the fields it's missing (a `none` flow counts as missing) plus new list items; nothing logged in Nura is overwritten, so repeating an import changes nothing.
+- No reward points and no partner notification. `cycleDay`/`phase` are left unset. The tracking streak is recomputed when days were added.
+
+Response: `{ "received": 120, "added": 96, "updated": 4, "unchanged": 18, "skipped": 2 }`.
+
 ### GET `/api/cycle/logs?month=YYYY-MM` / `?year=YYYY`
 
 Optional filters: `month=YYYY-MM` (one month) or `year=YYYY` (a whole year in one request, instead of 12 month calls). `month` wins if both are sent; a malformed value is a 400. With neither, every log is returned.
@@ -1170,6 +1190,17 @@ Referral statuses: portal referrals start at `invited`; admin-recorded leads at 
 | POST | `/api/doctor/referrals` | `{ name, email, specialty?, phone?, note? }`: creates the referral and emails the colleague their invite (returns the referral, status `invited`, plus `inviteEmailDelivered`). 400 self-referral / bad input, 403 program paused, 409 `CANNOT_REFER` (one generic message for "already on Nura" and "already referred", so the portal never reveals who has an account), 429 too many open referrals or the daily limit (`REFERRAL_RATE_LIMIT_MAX`, default 20/day) |
 | DELETE | `/api/doctor/referrals/:id` | Withdraw, only while `submitted` |
 
+### Doctor community answers (role `doctor`)
+
+Gynecologists answer community posts from the Clinician portal. Doctors never see who wrote a post or comment. An answer is a post comment carrying an `expert` block; the app shows it as "Medically verified" with the doctor's name only when `showName` was on, otherwise as "Verified gynaecologist". The post's author gets a `community_reply` notification (`data.route: /community?postId=<id>`). Logic: `controllers/doctorCommunityController.js`, `utils/communityExpert.js` (pure, tested).
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/api/doctor/community?view=unanswered\|mine\|all&category=&search=&page=&limit=` | Posts without authors: `{ view, posts: [{ id, title, content, category, tags, attachments, poll?, likeCount, commentCount, expertAnswerCount, answeredByMe, createdAt }], pagination }`. `unanswered` (default) = no gynecologist answer yet, oldest first; `mine` = posts you answered |
+| GET | `/api/doctor/community/:id` | The post plus `comments: [{ id, content, attachments, createdAt, author, expert, isMine }]` (`expert` is null for members) |
+| POST | `/api/doctor/community/:id/answers` | `{ content (≤ 2000), showName? }` → `{ post }`. Notifies the post's author and updates open feeds over the `community` socket room |
+| DELETE | `/api/doctor/community/:id/answers/:commentId` | Remove your own answer → `{ post }` |
+
 ### Clinical Admin (`referrals.read`; writes need `referrals.manage`)
 
 All under `/api/admin/referrals`, every write audited.
@@ -1305,6 +1336,8 @@ Payload:
 `tags` are free-form (the app's "+ Add tag"): each is trimmed, a leading `#` and any character other than letters, digits, spaces, `-` and `_` are removed, and duplicates are dropped ignoring case. At most 5 tags of up to 24 characters each, otherwise `400`.
 
 ### GET `/api/community/:id`
+
+A comment written by a gynecologist (see "Doctor community answers") carries `expert: { verified: true, showName, name, specialty, avatarUrl }` (`name`/`avatarUrl` null unless the doctor shows them), and its `userId` is replaced by that display name. Posts carry `expertAnswerCount`, in the feed too.
 
 Single post with comments.
 
@@ -1976,6 +2009,41 @@ Private friend groups of up to 8 (max 5 circles per user) that share a status em
 | POST | `/api/circles/:id/hype/:userId` | Push to one member; `429` within 6h of the last hype to them |
 
 Account deletion leaves every circle (`utils/circleMembership.js#leaveAllCircles`, called from `accountLifecycle.js`).
+
+---
+
+## Nura Together (couples party game)
+
+The game at `thenura.care/together`. Up to 4 couples (2 players each) per room play a 3-round tournament (Duo Dash → Couple Kitchen Chaos → Partner Detective), one game, or the daily challenge. Players are **guests**: no Nura account, no health data. Rooms and matches live in memory on the single API process (`src/together/roomManager.js`, `matchEngine.js`, games in `src/together/games/`); only finished-match results are written to Mongo (`TogetherCouple`, `TogetherResult`). The server owns every score: clients send inputs, never points.
+
+### Guest identity
+
+`POST /api/together/guest` with `{ token? }` → `{ token, playerId }`. Sending a still-valid token renews it for the same `playerId`. Tokens are JWTs signed with a key derived from `JWT_SECRET` (audience `nura-together`, 60 days) and are useless against the rest of the API. Rate limited by `togetherGuestLimiter`.
+
+### REST
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/together/guest` | See above |
+| GET | `/api/together/rooms/:code` | `{ code, status, format, gameTitle, maxCouples, teams: [{ id, name, color, players }], joinable }`; `404` when the room doesn't exist. Codes look like `NURA-82K9` (case and dash insensitive) |
+| GET | `/api/together/daily` | `{ dayKey, gameId, title }`. Day boundaries are IST |
+| GET | `/api/together/leaderboard?period=daily\|weekly\|all&board=tournament\|daily-challenge` | Top 20. Tournament boards: `{ period, rows: [{ rank, teamName, playerNames, wins, matches, points, pointsLabel }] }` (daily/weekly count matches against at least one other couple; `all` ranks by wins then XP and adds `bestWinStreak`). Daily challenge: `{ challenge: { dayKey, gameId, title }, rows: [{ rank, teamName, playerNames, score, plays }] }` (best score today). `unavailable: true` with empty rows when Mongo is down |
+| GET | `/api/together/me` | Guest token as `Authorization: Bearer`. `{ couples }`: up to 10 couples this guest has played in, with XP, level, wins, streaks and recent results |
+
+### WebSocket `/together?token=<guest token>`
+
+Separate from the app socket (`config/websocket.js` ignores this path). Production checks `Origin` against `ALLOWED_ORIGINS` (403); a bad token gets 401. One socket per guest: opening a second one sends the first `match_error { code: 'replaced' }` and closes it with code `4001`.
+
+- **Frames:** client → server `{ t, d, id? }`; a frame with `id` gets `{ t: 'ack', d: { id, ok, error?, message?, ... } }`. Server → client `{ t, d, now }` (`now` is server time in ms; clients use it for clock offset).
+- **Limits:** 4 KB per frame, a token bucket of 60 frames refilling at 30/s per socket (excess is dropped), heartbeat every 25 s.
+- **Client → server:** `create_room`, `join_room`, `quick_match`, `leave_room`, `player_ready`, `player_unready`, `switch_team`, `rename_team`, `update_settings` (host), `start_match` (host), `game_input` (alias `player_action`), `use_powerup` (`freeze`, once per match), `send_reaction` (`❤️ 😂 🔥 👏 😎 GG`), `team_ping` (`here wait go help nice left right`), `request_rematch`, `resume`, `ping`.
+- **Server → client:** `hello { playerId }`, `ack`, `room_created`, `room_updated` (full room view), `player_joined`, `player_left`, `player_disconnected`, `player_reconnected`, `match_countdown`, `match_started`, `round_started`, `game_state_updated { round, view }` (per-player view, about every 50 ms in Duo Dash), `score_updated`, `round_completed`, `leaderboard_updated`, `match_completed`, `match_snapshot` (everything needed to redraw after a reconnect), `powerup_used`, `reaction`, `team_ping`, `match_error`, `pong`.
+- **Reconnects:** a player who drops keeps their seat (30 s in the lobby, the whole match once it started) and gets a `match_snapshot` on return. Empty rooms close after 2 min, idle lobbies after 30 min, finished rooms after 10 min.
+- **Abuse limits:** `TOGETHER_MAX_ROOMS` rooms per process (default 200), 6 room creations per guest per 10 min, reactions at most every 600 ms, names sanitised (invisible characters stripped, blocked words masked, ≤ 24 chars).
+
+### Data kept
+
+`TogetherCouple`: one row per couple (`coupleKey` = hash of both guest ids) with team name, player names, XP, matches, wins and streaks. `TogetherResult`: one row per couple per finished match for the daily/weekly boards, expiring after 400 days. No account ids, no health data. Local development without Mongo: `node src/scripts/togetherDevServer.js` (port `TOGETHER_DEV_PORT`, default 5055).
 
 ---
 

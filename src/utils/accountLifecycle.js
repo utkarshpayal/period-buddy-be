@@ -209,16 +209,29 @@ export const scrubCommunityFootprint = async (userId, { dropReports = false } = 
   await CommunityPost.updateMany({ userId: uid, isActive: true }, { isActive: false });
 
   // Comments are embedded; filter them out and recount in one pipeline update.
-  await CommunityPost.updateMany({ 'comments.userId': uid }, [
-    {
-      $set: {
-        comments: {
-          $filter: { input: '$comments', cond: { $ne: ['$$this.userId', uid] } },
+  await CommunityPost.updateMany(
+    { 'comments.userId': uid },
+    [
+      {
+        $set: {
+          comments: {
+            $filter: { input: '$comments', cond: { $ne: ['$$this.userId', uid] } },
+          },
         },
       },
-    },
-    { $set: { commentCount: { $size: '$comments' } } },
-  ]);
+      {
+        $set: {
+          commentCount: { $size: '$comments' },
+          expertAnswerCount: {
+            $size: {
+              $filter: { input: '$comments', cond: { $gt: ['$$this.expert.doctorId', null] } },
+            },
+          },
+        },
+      },
+    ],
+    { updatePipeline: true },
+  );
 
   await CommunityPost.updateMany(
     { likedBy: uid },
@@ -411,7 +424,7 @@ export const cancelPendingChangeRequests = (userId, note) =>
 
 /** No more pushes, reminders, or outbound check-in calls. */
 const silenceAccount = async (userId) => {
-  await User.updateOne({ _id: userId }, { $unset: { notificationToken: 1 } });
+  await User.updateOne({ _id: userId }, { $unset: { notificationToken: 1, webPushTokens: 1 } });
   await CycleSettings.updateMany(
     { userId },
     {
@@ -460,6 +473,7 @@ export const softDeleteAccount = async (user) => {
   // its original email instead (see findAccountsByOriginalEmail).
   user.googleId = undefined;
   user.notificationToken = undefined;
+  user.webPushTokens = undefined;
   user.inviteTokenHash = undefined;
   user.inviteTokenExpiresAt = undefined;
   user.$locals.skipPasswordHash = true;

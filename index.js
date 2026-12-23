@@ -65,6 +65,8 @@ import referralRoutes from './src/routes/referralRoutes.js';
 import supportRoutes from './src/routes/supportRoutes.js';
 import symptomRecordRoutes from './src/routes/symptomRecordRoutes.js';
 import supportAdminRoutes from './src/routes/supportAdminRoutes.js';
+import togetherRoutes from './src/routes/togetherRoutes.js';
+import { initTogether } from './src/together/socket.js';
 import { cashfreePayoutWebhook } from './src/controllers/payoutWebhookController.js';
 import { cashfreeConsultationWebhook } from './src/controllers/consultationController.js';
 import { startPayoutRunner, stopPayoutRunner } from './src/utils/payoutRunner.js';
@@ -264,6 +266,7 @@ app.use('/api/cms', cmsRoutes);
 app.use('/api/genz', genzRoutes);
 app.use('/api/circles', circleRoutes);
 app.use('/api/support', supportRoutes);
+app.use('/api/together', togetherRoutes);
 
 /* ──────────────────────────────────────────────────────────
    Error Handling
@@ -277,6 +280,8 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 const server = createServer(app);
 const wss = initWebSocket(server);
+// Nura Together (party game) sockets on /together; see src/together/socket.js.
+initTogether(server);
 
 server.listen(PORT, () => {
   logger.info('server_started', {

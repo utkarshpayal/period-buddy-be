@@ -105,6 +105,8 @@ export const initWebSocket = (server) => {
 
   server.on('upgrade', async (request, socket, head) => {
     const parsedUrl = url.parse(request.url, true);
+    // Nura Together has its own socket and guest tokens (src/together/socket.js).
+    if (parsedUrl.pathname === '/together') return;
     const token = parsedUrl.query.token;
 
     let userId = null;

@@ -139,6 +139,10 @@ const userSchema = new mongoose.Schema(
     state: { type: String, trim: true },
     language: { type: String, trim: true, default: 'en' },
     notificationToken: { type: String, trim: true },
+    // Browser (web app / PWA) FCM tokens, newest last, at most
+    // MAX_WEB_PUSH_TOKENS (utils/pushTokens.js). Separate from
+    // notificationToken so signing in on the web never silences the phone.
+    webPushTokens: { type: [String], default: undefined },
 
     // Subscription
     subscriptionPlan: {
@@ -192,16 +196,10 @@ const userSchema = new mongoose.Schema(
 );
 
 // Hash password before saving
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
-  if (this.$locals.skipPasswordHash) return next();
-
-  try {
-    this.password = await hashPassword(this.password);
-    next();
-  } catch (error) {
-    next(error);
-  }
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
+  if (this.$locals.skipPasswordHash) return;
+  this.password = await hashPassword(this.password);
 });
 
 // Strip password from JSON output

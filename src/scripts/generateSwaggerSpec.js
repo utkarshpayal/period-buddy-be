@@ -361,6 +361,7 @@ function determineTag(r) {
   if (g === 'cms') return 'App CMS';
   if (g === 'support' || g === 'supportAdmin') return 'Help & Support';
   if (g === 'symptomRecord') return 'Body Map';
+  if (g === 'together') return 'Nura Together';
   console.warn(`No tag mapping for route group "${g}" (${r.method} ${r.path}) — add one`);
   return 'System & Health';
 }
@@ -711,7 +712,8 @@ function getSamplePayload(p) {
     return { email: 'jane@example.com', code: '123456' };
   }
   if (p === '/api/auth/fcm-token') {
-    return { fcmToken: 'firebase_cloud_messaging_device_token' };
+    // platform: 'web' only for a browser (web app / PWA) token.
+    return { token: 'firebase_cloud_messaging_device_token', platform: 'web' };
   }
   if (p === '/api/cycle/settings') {
     return {

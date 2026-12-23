@@ -161,6 +161,21 @@ export const reelCommentLimiter = rateLimit({
 });
 
 /**
+ * Nura Together guest tokens (POST /api/together/guest), keyed by IP. A
+ * browser asks once and keeps its token, so this only stops minting loops.
+ * Room creation and matchmaking are limited per guest in
+ * together/roomManager.js.
+ */
+export const togetherGuestLimiter = rateLimit({
+  windowMs: toInt(process.env.TOGETHER_GUEST_RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000),
+  max: toInt(process.env.TOGETHER_GUEST_RATE_LIMIT_MAX, 30),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip),
+  message: { success: false, message: 'Too many requests, please try again later.' },
+});
+
+/**
  * No-op passthrough used when rate limiting is disabled (e.g. local dev), so
  * call sites can mount a limiter unconditionally without branching.
  */
