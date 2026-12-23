@@ -41,6 +41,14 @@ const NOT_DELETED_FILTER = { deletedAt: null, email: { $not: /^deleted_/ } };
  * Query: ?search= &role= &status=active|suspended|deleted &page= &limit=
  * Each row carries `accountStatus` ('active' | 'suspended' | 'deleted').
  */
+// ?sort= for the Users list; anything else falls back to newest first.
+export const USER_SORTS = {
+  newest: { createdAt: -1 },
+  oldest: { createdAt: 1 },
+  last_login: { lastLogin: -1, createdAt: -1 },
+  name: { firstName: 1, lastName: 1, createdAt: -1 },
+};
+
 export const listUsers = async (req, res, next) => {
   try {
     const { page, limit, skip } = getPagination(req.query, { limit: 20, maxLimit: 100 });
@@ -68,7 +76,7 @@ export const listUsers = async (req, res, next) => {
     const [users, total] = await Promise.all([
       User.find(filter)
         .select(USER_LIST_FIELDS)
-        .sort({ createdAt: -1 })
+        .sort(USER_SORTS[req.query.sort] ?? USER_SORTS.newest)
         .skip(skip)
         .limit(limit)
         .lean(),

@@ -1735,7 +1735,7 @@ Staff only (`/api/admin/*`). Staff accounts, and removed staff, are managed from
 
 | Method | Path | Permission | What it does |
 |---|---|---|---|
-| GET | `/api/admin/users?search=&role=&status=&page=&limit=` | `users.read` | List accounts |
+| GET | `/api/admin/users?search=&role=&status=&sort=&page=&limit=` | `users.read` | List accounts. `status`: `active` \| `suspended` \| `deleted`. `sort`: `newest` (default) \| `oldest` \| `last_login` \| `name` |
 | GET | `/api/admin/users/:id` | `users.read` | One account plus counts (cycle logs, documents, consultations). Logged as `user.viewed` |
 | PATCH | `/api/admin/users/:id/status` | `users.manage` (else an approval request) | Body `{ isActive, reason? }`. Suspend or reactivate; suspending also signs them out. `reason` is optional for older panels; the panel always sends one |
 | GET | `/api/admin/users/:id/controls` | `users.read` | `{ sessions, entitlements, history }`: devices signed in (platform, app version, user agent, signed in / last active), plan history newest first (paid and granted, each with `state`: `active` \| `scheduled` \| `ended`, `grantedByAdmin`), and the last 25 team actions on the account (`action`, `actor`, `reason`, `createdAt`; views left out) |
