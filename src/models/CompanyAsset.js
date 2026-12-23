@@ -44,13 +44,12 @@ const companyAssetSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-companyAssetSchema.pre('validate', function preValidate(next) {
+companyAssetSchema.pre('validate', function preValidate() {
   if (this.assetType === 'link') {
-    if (!this.linkUrl) return next(new Error('linkUrl is required for a link entry'));
+    if (!this.linkUrl) throw new Error('linkUrl is required for a link entry');
   } else if (!this.fileUrl || !this.fileKey || !this.mimeType) {
-    return next(new Error('fileUrl, fileKey and mimeType are required for an uploaded file'));
+    throw new Error('fileUrl, fileKey and mimeType are required for an uploaded file');
   }
-  return next();
 });
 
 companyAssetSchema.index({ category: 1, createdAt: -1 });

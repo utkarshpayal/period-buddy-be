@@ -156,7 +156,8 @@ export const encryptFields = (schema, { fields = [], json = [] }) => {
     const type = schemaTypeOf(schema, path);
     if (!type) throw new Error(`encryptFields: no path "${path}"`);
     const isArray = type.$isMongooseArray || Array.isArray(type.options?.type);
-    const inner = isArray ? type.caster : type;
+    // Mongoose 9 renamed an array's element type from `caster` to `embeddedSchemaType`.
+    const inner = isArray ? type.embeddedSchemaType : type;
 
     const max = inner.options?.maxlength;
     if (max) {

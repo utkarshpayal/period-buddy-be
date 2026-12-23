@@ -53,6 +53,7 @@ Standard error wrapper:
 | Hygiene and sexual wellbeing | `/api/wellbeing/*` |
 | Content management web app | `/api/content/*` |
 | Help & support tickets | `/api/support/*`, admin `/api/admin/support/*` |
+| Nura Together (website couples game) | `/api/together/*` + WebSocket `/together` |
 
 ## Health
 
@@ -2008,6 +2009,41 @@ Private friend groups of up to 8 (max 5 circles per user) that share a status em
 | POST | `/api/circles/:id/hype/:userId` | Push to one member; `429` within 6h of the last hype to them |
 
 Account deletion leaves every circle (`utils/circleMembership.js#leaveAllCircles`, called from `accountLifecycle.js`).
+
+---
+
+## Nura Together (couples party game)
+
+The game at `thenura.care/together`. Up to 4 couples (2 players each) per room play a 3-round tournament (Duo Dash → Couple Kitchen Chaos → Partner Detective), one game, or the daily challenge. Players are **guests**: no Nura account, no health data. Rooms and matches live in memory on the single API process (`src/together/roomManager.js`, `matchEngine.js`, games in `src/together/games/`); only finished-match results are written to Mongo (`TogetherCouple`, `TogetherResult`). The server owns every score: clients send inputs, never points.
+
+### Guest identity
+
+`POST /api/together/guest` with `{ token? }` → `{ token, playerId }`. Sending a still-valid token renews it for the same `playerId`. Tokens are JWTs signed with a key derived from `JWT_SECRET` (audience `nura-together`, 60 days) and are useless against the rest of the API. Rate limited by `togetherGuestLimiter`.
+
+### REST
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/together/guest` | See above |
+| GET | `/api/together/rooms/:code` | `{ code, status, format, gameTitle, maxCouples, teams: [{ id, name, color, players }], joinable }`; `404` when the room doesn't exist. Codes look like `NURA-82K9` (case and dash insensitive) |
+| GET | `/api/together/daily` | `{ dayKey, gameId, title }`. Day boundaries are IST |
+| GET | `/api/together/leaderboard?period=daily\|weekly\|all&board=tournament\|daily-challenge` | Top 20. Tournament boards: `{ period, rows: [{ rank, teamName, playerNames, wins, matches, points, pointsLabel }] }` (daily/weekly count matches against at least one other couple; `all` ranks by wins then XP and adds `bestWinStreak`). Daily challenge: `{ challenge: { dayKey, gameId, title }, rows: [{ rank, teamName, playerNames, score, plays }] }` (best score today). `unavailable: true` with empty rows when Mongo is down |
+| GET | `/api/together/me` | Guest token as `Authorization: Bearer`. `{ couples }`: up to 10 couples this guest has played in, with XP, level, wins, streaks and recent results |
+
+### WebSocket `/together?token=<guest token>`
+
+Separate from the app socket (`config/websocket.js` ignores this path). Production checks `Origin` against `ALLOWED_ORIGINS` (403); a bad token gets 401. One socket per guest: opening a second one sends the first `match_error { code: 'replaced' }` and closes it with code `4001`.
+
+- **Frames:** client → server `{ t, d, id? }`; a frame with `id` gets `{ t: 'ack', d: { id, ok, error?, message?, ... } }`. Server → client `{ t, d, now }` (`now` is server time in ms; clients use it for clock offset).
+- **Limits:** 4 KB per frame, a token bucket of 60 frames refilling at 30/s per socket (excess is dropped), heartbeat every 25 s.
+- **Client → server:** `create_room`, `join_room`, `quick_match`, `leave_room`, `player_ready`, `player_unready`, `switch_team`, `rename_team`, `update_settings` (host), `start_match` (host), `game_input` (alias `player_action`), `use_powerup` (`freeze`, once per match), `send_reaction` (`❤️ 😂 🔥 👏 😎 GG`), `team_ping` (`here wait go help nice left right`), `request_rematch`, `resume`, `ping`.
+- **Server → client:** `hello { playerId }`, `ack`, `room_created`, `room_updated` (full room view), `player_joined`, `player_left`, `player_disconnected`, `player_reconnected`, `match_countdown`, `match_started`, `round_started`, `game_state_updated { round, view }` (per-player view, about every 50 ms in Duo Dash), `score_updated`, `round_completed`, `leaderboard_updated`, `match_completed`, `match_snapshot` (everything needed to redraw after a reconnect), `powerup_used`, `reaction`, `team_ping`, `match_error`, `pong`.
+- **Reconnects:** a player who drops keeps their seat (30 s in the lobby, the whole match once it started) and gets a `match_snapshot` on return. Empty rooms close after 2 min, idle lobbies after 30 min, finished rooms after 10 min.
+- **Abuse limits:** `TOGETHER_MAX_ROOMS` rooms per process (default 200), 6 room creations per guest per 10 min, reactions at most every 600 ms, names sanitised (invisible characters stripped, blocked words masked, ≤ 24 chars).
+
+### Data kept
+
+`TogetherCouple`: one row per couple (`coupleKey` = hash of both guest ids) with team name, player names, XP, matches, wins and streaks. `TogetherResult`: one row per couple per finished match for the daily/weekly boards, expiring after 400 days. No account ids, no health data. Local development without Mongo: `node src/scripts/togetherDevServer.js` (port `TOGETHER_DEV_PORT`, default 5055).
 
 ---
 
