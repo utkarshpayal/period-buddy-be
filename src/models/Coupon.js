@@ -44,11 +44,10 @@ const couponSchema = new mongoose.Schema(
 
 couponSchema.index({ isActive: 1 });
 
-couponSchema.pre('validate', function validatePercentage(next) {
+couponSchema.pre('validate', function validatePercentage() {
   if (this.discountType === 'percentage' && this.discountValue > 100) {
-    return next(new Error('A percentage discount cannot exceed 100'));
+    throw new Error('A percentage discount cannot exceed 100');
   }
-  next();
 });
 
 export default mongoose.model('Coupon', couponSchema);
