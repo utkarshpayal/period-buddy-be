@@ -3,10 +3,9 @@ import logger from '../utils/logger.js';
 
 export const connectDB = async () => {
   try {
-    const conn = await mongoose.connect(process.env.MONGODB_URI, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
-    });
+    // No legacy driver options: MongoDB driver 7 (mongoose 9) rejects
+    // useNewUrlParser/useUnifiedTopology and the API would never connect.
+    const conn = await mongoose.connect(process.env.MONGODB_URI);
 
     logger.info('mongodb_connected', { action: 'mongodb_connected', host: conn.connection.host });
     return conn;
