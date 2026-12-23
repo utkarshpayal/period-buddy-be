@@ -4,6 +4,7 @@ import multer from 'multer';
 import User from '../models/User.js';
 import PushSchedule from '../models/PushSchedule.js';
 import * as adminController from '../controllers/adminController.js';
+import * as adminUserControlsController from '../controllers/adminUserControlsController.js';
 import * as adminNotificationController from '../controllers/adminNotificationController.js';
 import * as adminAutoNotificationController from '../controllers/adminAutoNotificationController.js';
 import * as staffController from '../controllers/staffController.js';
@@ -56,6 +57,66 @@ router.patch(
     },
     adminController.setUserStatus,
   ),
+);
+
+/**
+ * @route   GET /api/admin/users/:id/controls
+ * @desc    One account's signed-in devices, plan history (paid and given by the team) and the team's actions on it
+ * @access  Private (users.read)
+ */
+router.get(
+  '/users/:id/controls',
+  requirePermission(P.USERS_READ),
+  adminUserControlsController.getUserControls,
+);
+
+/**
+ * @route   POST /api/admin/users/:id/sign-out
+ * @desc    Sign an account out on every device. Body: { reason }. Audit-logged
+ * @access  Private (users.manage)
+ */
+router.post(
+  '/users/:id/sign-out',
+  requirePermission(P.USERS_MANAGE),
+  adminUserControlsController.signOutEverywhere,
+);
+
+/**
+ * @route   POST /api/admin/users/:id/premium
+ * @desc    Give Premium free for 1–365 days, starting when any current Premium ends. Body: { days, reason }. Needs approval without subscriptions.manage
+ * @access  Private (subscriptions.read; subscriptions.manage applies it directly)
+ */
+router.post(
+  '/users/:id/premium',
+  requirePermission(P.SUBSCRIPTIONS_READ),
+  withApproval(
+    {
+      key: 'users.premium_grant',
+      directPermission: P.SUBSCRIPTIONS_MANAGE,
+      department: DEPARTMENTS.APP,
+      action: 'grant_premium',
+      resourceType: 'user',
+      snapshot: async (req) =>
+        (await User.findById(req.params.id)
+          .select('firstName lastName email')
+          .lean()
+          .catch(() => null)) || undefined,
+      summarize: (req, before) =>
+        `Give ${before?.email || 'user'} Premium for ${Number(req.body?.days) || '?'} days`,
+    },
+    adminUserControlsController.grantPremium,
+  ),
+);
+
+/**
+ * @route   POST /api/admin/users/:id/premium/:entitlementId/revoke
+ * @desc    Take back Premium the team gave (never a paid plan). Body: { reason }
+ * @access  Private (subscriptions.manage)
+ */
+router.post(
+  '/users/:id/premium/:entitlementId/revoke',
+  requirePermission(P.SUBSCRIPTIONS_MANAGE),
+  adminUserControlsController.revokePremiumGrant,
 );
 
 /* ------------------------- Push notifications -------------------------- */

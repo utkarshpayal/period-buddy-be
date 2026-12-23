@@ -1729,6 +1729,20 @@ Create payload:
 }
 ```
 
+## Admin users (app accounts)
+
+Staff only (`/api/admin/*`). Staff accounts, and removed staff, are managed from Team & Access: only a Super Admin can act on them here. A deleted account can't be changed. Every change below is written to the Audit log against the user, so the account's history shows it.
+
+| Method | Path | Permission | What it does |
+|---|---|---|---|
+| GET | `/api/admin/users?search=&role=&status=&sort=&page=&limit=` | `users.read` | List accounts. `status`: `active` \| `suspended` \| `deleted`. `sort`: `newest` (default) \| `oldest` \| `last_login` \| `name` |
+| GET | `/api/admin/users/:id` | `users.read` | One account plus counts (cycle logs, documents, consultations). Logged as `user.viewed` |
+| PATCH | `/api/admin/users/:id/status` | `users.manage` (else an approval request) | Body `{ isActive, reason? }`. Suspend or reactivate; suspending also signs them out. `reason` is optional for older panels; the panel always sends one |
+| GET | `/api/admin/users/:id/controls` | `users.read` | `{ sessions, entitlements, history }`: devices signed in (platform, app version, user agent, signed in / last active), plan history newest first (paid and granted, each with `state`: `active` \| `scheduled` \| `ended`, `grantedByAdmin`), and the last 25 team actions on the account (`action`, `actor`, `reason`, `createdAt`; views left out) |
+| POST | `/api/admin/users/:id/sign-out` | `users.manage` | Body `{ reason }` (5–300 characters). Ends every session. Not for your own account. Audit `user.signed_out_everywhere` |
+| POST | `/api/admin/users/:id/premium` | `subscriptions.read`; applied directly with `subscriptions.manage`, otherwise a pending approval (202) | Body `{ days: 1–365, reason }`. Free Premium (an `Entitlement` with `grantedByAdmin: true`, `amount: 0`, on the active `premium`-family plan) starting when any current Premium ends, so it extends rather than overlaps. 409 if no Premium plan is active. Audit `user.premium_granted` |
+| POST | `/api/admin/users/:id/premium/:entitlementId/revoke` | `subscriptions.manage` | Body `{ reason }`. Takes back an active grant the team made (status `cancelled`); a paid plan returns 409 (refund it through payments). Audit `user.premium_revoked` |
+
 ## Admin Push Notification Broadcasts
 
 All routes require an `admin` JWT. Broadcasts are sent in the background in batches of up to 500 users (one FCM `sendEach` call per batch). Progress is saved after every batch, so a crash or deploy resumes from the last completed batch. Only one audience-wide broadcast can be queued or sending at a time; sends to hand-picked users (`audience: "selected"`) run in a separate lane, so they're never blocked by or stuck behind a large broadcast.

@@ -9,6 +9,10 @@ export const AUDIT_ACTIONS = {
   USER_STATUS_CHANGED: 'user.status_changed',
   // A staff member opened someone's account (their personal details).
   USER_VIEWED: 'user.viewed',
+  // Per-user controls in the admin panel (controllers/adminUserControlsController.js).
+  USER_SIGNED_OUT_EVERYWHERE: 'user.signed_out_everywhere',
+  USER_PREMIUM_GRANTED: 'user.premium_granted',
+  USER_PREMIUM_REVOKED: 'user.premium_revoked',
   DOCTOR_INVITED: 'doctor.invited',
   DOCTOR_UPDATED: 'doctor.updated',
   DOCTOR_DEACTIVATED: 'doctor.deactivated',
