@@ -181,7 +181,16 @@ export const setUserStatus = async (req, res, next) => {
       action: AUDIT_ACTIONS.USER_STATUS_CHANGED,
       resourceType: 'user',
       resourceId: user._id,
-      metadata: { isActive, email: user.email, role: user.role },
+      // Optional here so older admin panels keep working; the panel asks for one.
+      metadata: {
+        isActive,
+        email: user.email,
+        role: user.role,
+        reason:
+          typeof req.body.reason === 'string' && req.body.reason.trim()
+            ? req.body.reason.trim().slice(0, 300)
+            : undefined,
+      },
     });
 
     logger.info('admin_user_status_changed', {
