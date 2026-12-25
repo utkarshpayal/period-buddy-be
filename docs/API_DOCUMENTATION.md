@@ -1061,7 +1061,18 @@ Response: latest user message and doctor reply.
 | GET | `/api/consultation/:id/prescription` | The patient, for one of their sessions |
 | GET | `/api/doctor/consultations/:id/prescription` | The assigned doctor (preview and print) |
 
-Both answer `{ html, fileName, number }` once the doctor has written a prescription, else 404.
+Both answer `{ html, fileName, number }` once the doctor has written a prescription, else 404. The patient's also has `pdfUrl`: a 10-minute link to the saved PDF, the only copy with the digital signature (null when storage is unavailable).
+
+**Checking a prescription.** Every version the doctor saves gets a `PrescriptionRecord` with a random 128-bit code, printed as a QR code that opens `PRESCRIPTION_VERIFY_URL#<code>` (the website's `/verify`).
+
+| Method | Path | Who |
+|---|---|---|
+| POST | `/api/prescriptions/verify` | Public, rate-limited per IP. Body `{ token }` |
+| POST | `/api/doctor/consultations/:id/prescription/cancel` | The assigned doctor, also after the session |
+
+`verify` answers `{ status, number, issuedOn, doctorName, qualifications, registration, patientInitials, medicines, text }`, where `status` is `valid`, `replaced` (a newer version exists) or `cancelled`; an unknown code is 404. It never returns the patient's full name, id, complaints or diagnosis (`text`, for older free-text prescriptions, is the text as printed). `cancel` sets `prescriptionCancelledAt`, marks the page and the saved PDF "Cancelled by the doctor", and notifies the patient; 409 if already cancelled. Saving a new prescription clears it.
+
+**Digital signature** (`utils/prescriptionSign.js`): the saved PDF is signed over the whole file with the certificate in `PRESCRIPTION_SIGNING_P12`, as Nura, the issuer. Without a certificate, or with an expired one, it's saved unsigned and the QR code still works.
 
 The doctor writes it with `PATCH /api/doctor/consultations/:id/prescription`, body `{ rx }`:
 
@@ -1082,7 +1093,7 @@ The doctor writes it with `PATCH /api/doctor/consultations/:id/prescription`, bo
 
 `utils/prescriptionRx.js` checks it (up to 20 medicines, each needs a name; at least one medicine, investigation or advice), stores it as `Consultation.rx`, and writes the same as text into `prescription`, which the app's prescription card and older app builds show. The older `{ prescription: "text" }` body still works and clears `rx`. Either way `prescribedAt` is stamped.
 
-`html` is a complete A4 page from `templates/prescriptionTemplate.js`: the doctor's letterhead (`education`, registration from `licenses`, which the doctor sets on `PUT /api/doctor/me`), the patient line (name, age/sex, patient ID `NU-…`), chief complaints and diagnosis, ℞ with a medicine table (1-0-1 style frequencies printed as morning/noon/night), investigations, advice, follow-up, a signature with a "digitally signed" seal, and the Telemedicine Practice Guidelines note. A prescription without `rx` prints its text instead. `number` is `NURA-RX-` plus the last 8 characters of the consultation id. The app turns `html` into a PDF (`lib/prescriptionPdf.ts`), and the doctor portal prints it.
+`html` is a complete A4 page from `templates/prescriptionTemplate.js`: the doctor's letterhead (`education`, registration from `licenses`, which the doctor sets on `PUT /api/doctor/me`), the patient line (name, age/sex, patient ID `NU-…`), chief complaints and diagnosis, ℞ with a medicine table (1-0-1 style frequencies printed as morning/noon/night), investigations, advice, follow-up, the check QR code, an "Electronically signed by" block, and the Telemedicine Practice Guidelines note. A prescription without `rx` prints its text instead. `number` is `NURA-RX-` plus the last 8 characters of the consultation id. The app turns `html` into a PDF (`lib/prescriptionPdf.ts`), and the doctor portal prints it.
 
 ### PATCH `/api/consultation/:id/cancel`
 
@@ -2146,7 +2157,7 @@ Cashfree payment and refund webhooks for `sub_…` orders arrive at `POST /api/c
 
 ### Fair use
 
-While `SubscriptionSettings.fairUse.enabled`, AI endpoints (`/api/questions/ask`, `/api/questions/sessions/:id/messages`, `/api/documents/chat`, `/api/documents/summarize`, `/api/voice-agent/converse`) answer `429 { code: 'FAIR_USE_LIMIT', quota: { key, limit, tier, resetsAt } }` at the daily limit; `POST /api/documents` at the monthly limit, and `400 DOCUMENT_TOO_LONG` (`details: { pages, maxPages }`) over the page limit. A red-flag message is never limited. `POST /api/reports/health-report` takes `includeAnalysis` (default `true`) and returns `analysisLocked` (no `health_reports` access) and `analysisLimit: { limit, resetsAt }` (this month's summaries used up); the stats are always returned.
+While `SubscriptionSettings.fairUse.enabled`, AI endpoints (`/api/questions/ask`, `/api/questions/sessions/:id/messages`, `/api/documents/chat`, `/api/documents/summarize`, `/api/voice-agent/converse`) answer `429 { code: 'FAIR_USE_LIMIT', quota: { key, limit, tier, resetsAt } }` at the daily limit; `POST /api/documents` at the monthly limit, and `400 DOCUMENT_TOO_LONG` (`details: { pages, maxPages }`) over the page limit. A red-flag message is never limited. `POST /api/reports/health-report` takes `includeAnalysis` (default `true`) and returns `analysisLocked` (no `health_reports` access) and `analysisLimit: { limit, resetsAt }` (this month's summaries used up); the stats are always returned. `cycle` also holds `history` (`periods: [{ startKey, endKey, days, heavyDays, cycleLength, partial }]`, `averageCycleLength`, `shortestCycle`, `longestCycle`, `averagePeriodDays`, `usualCycle: { min, max }` by age, `usualPeriodMaxDays`), `calendar` (`[{ dateKey, flow, symptoms }]`, one per logged day), `medicationCounts`, and `weight` / `temperature` trends (`utils/reportStats.js`). Sex, ovulation-test and pregnancy-test tags are never counted as symptoms.
 
 ### Admin Workspace (`subscriptions.read` to view; changes go through approval)
 

@@ -30,6 +30,9 @@ const documentSchema = new mongoose.Schema(
     // can't delete it (it would come straight back).
     source: { type: String, enum: DOCUMENT_SOURCES, default: 'upload' },
     consultationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Consultation' },
+    // Which prescription version the file shows ("2", "2-cancelled"); absent on
+    // files from before the QR code (utils/prescriptionDocumentStore.js).
+    prescriptionVersion: { type: String },
   },
   { timestamps: true },
 );

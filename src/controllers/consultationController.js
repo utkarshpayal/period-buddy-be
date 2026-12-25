@@ -36,6 +36,7 @@ import {
 } from '../utils/apiHelpers.js';
 import { broadcastToRoom } from '../config/websocket.js';
 import { buildPrescriptionDocument } from '../utils/prescriptionDocument.js';
+import { prescriptionPdfUrl } from '../utils/prescriptionDocumentStore.js';
 import { handleRefundWebhook } from '../utils/consultationRefunds.js';
 import {
   SUBSCRIPTION_ORDER_PREFIX,
@@ -741,7 +742,10 @@ export const getPrescription = async (req, res, next) => {
       userId: req.userId,
       consultationId: String(consultation._id),
     });
-    return sendResponse(res, HTTP_STATUS.OK, 'Prescription fetched', document);
+    return sendResponse(res, HTTP_STATUS.OK, 'Prescription fetched', {
+      ...document,
+      pdfUrl: await prescriptionPdfUrl(consultation),
+    });
   } catch (error) {
     next(error);
   }

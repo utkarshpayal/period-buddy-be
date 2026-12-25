@@ -1,5 +1,6 @@
 import Doctor from '../models/Doctor.js';
 import User from '../models/User.js';
+import { ensurePrescriptionRecord, qrPath, verifyUrl } from './prescriptionVerify.js';
 import {
   prescriptionFileName,
   prescriptionNumber,
@@ -19,9 +20,16 @@ export const buildPrescriptionDocument = async (consultation) => {
       .lean(),
     User.findById(consultation.userId).select('_id firstName lastName dateOfBirth gender').lean(),
   ]);
-  const issuedAt = consultation.prescribedAt || consultation.updatedAt || new Date();
+  const record = await ensurePrescriptionRecord({ consultation, doctor, patient });
+  const issuedAt = record.issuedAt;
   return {
-    html: renderPrescriptionHtml({ consultation, doctor, patient, issuedAt }),
+    html: renderPrescriptionHtml({
+      consultation,
+      doctor,
+      patient,
+      issuedAt,
+      qr: qrPath(verifyUrl(record.token)),
+    }),
     fileName: prescriptionFileName({ issuedAt, doctorName: doctor?.name }),
     number: prescriptionNumber(consultation._id),
   };

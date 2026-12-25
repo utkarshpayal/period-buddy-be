@@ -55,6 +55,8 @@ const consultationSchema = new mongoose.Schema(
     prescription: { type: String, trim: true },
     // Last time the doctor saved the prescription: the date printed on it.
     prescribedAt: { type: Date },
+    // The doctor withdrew it; saving a new one clears this.
+    prescriptionCancelledAt: { type: Date },
     // The structured prescription from the portal (utils/prescriptionRx.js);
     // `prescription` above holds the same as text. Absent on older ones,
     // which print from the text.
