@@ -69,11 +69,17 @@ export const scoreBuddyCompatibility = (aSettings, bSettings, opts = {}) => {
 
   const cycleOverlapDays = Math.max(0, 28 - cycleDelta);
 
+  // Shown as "You both: …", so only what is true of both people.
+  const known = Boolean(aSettings && bSettings);
   const similarities = [
-    `${bCycle}-Day Cycle`,
-    samePhase ? 'Same Current Phase' : dist === 1 ? 'Adjacent Cycle Phase' : 'Nearby Cycle Pattern',
-    periodDelta <= 1 ? 'Similar Period Length' : 'Private Wellness Tracking',
-  ];
+    known && cycleDelta === 0
+      ? `${bCycle}-day cycle`
+      : known && cycleDelta <= 2
+        ? 'similar cycle length'
+        : null,
+    samePhase ? 'same phase right now' : null,
+    known && periodDelta <= 1 ? 'similar period length' : null,
+  ].filter(Boolean);
 
   return {
     compatibility,

@@ -534,6 +534,39 @@ export const getDayLog = async (req, res, next) => {
 };
 
 /**
+ * Deletes one day's log with its streak and token side effects. False when
+ * there was none. Shared by DELETE /api/cycle/log/:dateKey and voice undo.
+ */
+export const removeCycleLog = async (userId, dateKey, todayKey) => {
+  const deleted = await CycleLog.findOneAndDelete({ userId, dateKey });
+  if (!deleted) return false;
+
+  const streakWindowStart = new Date();
+  streakWindowStart.setDate(streakWindowStart.getDate() - 730);
+  const recentLogs = await CycleLog.find({
+    userId,
+    dateKey: { $gte: streakWindowStart.toISOString().slice(0, 10) },
+  })
+    .select('dateKey')
+    .lean();
+  const currentStreak = calculateTrackingStreak(recentLogs, todayKey);
+
+  await User.findByIdAndUpdate(
+    userId,
+    [
+      {
+        $set: {
+          streakCount: currentStreak,
+          walletBalance: { $max: [0, { $subtract: [{ $ifNull: ['$walletBalance', 0] }, 5] }] },
+        },
+      },
+    ],
+    { updatePipeline: true },
+  );
+  return true;
+};
+
+/**
  * DELETE /api/cycle/log/:dateKey — Remove a day's log entirely
  *
  * Lets a user undo a log made on the wrong date. The upsert above skips
@@ -550,37 +583,13 @@ export const deleteCycleLog = async (req, res, next) => {
       return sendError(res, HTTP_STATUS.BAD_REQUEST, 'dateKey must be in YYYY-MM-DD format');
     }
 
-    const deleted = await CycleLog.findOneAndDelete({ userId: req.userId, dateKey });
-    if (!deleted) {
-      return sendResponse(res, HTTP_STATUS.OK, 'No log for this day', { deleted: false });
-    }
-
     const tzOffset = Number(req.query.timezoneOffsetMinutes);
     const clientTodayKey = Number.isFinite(tzOffset)
       ? new Date(Date.now() - tzOffset * 60000).toISOString().slice(0, 10)
       : new Date().toISOString().slice(0, 10);
-    const streakWindowStart = new Date();
-    streakWindowStart.setDate(streakWindowStart.getDate() - 730);
-    const recentLogs = await CycleLog.find({
-      userId: req.userId,
-      dateKey: { $gte: streakWindowStart.toISOString().slice(0, 10) },
-    })
-      .select('dateKey')
-      .lean();
-    const currentStreak = calculateTrackingStreak(recentLogs, clientTodayKey);
-
-    await User.findByIdAndUpdate(
-      req.userId,
-      [
-        {
-          $set: {
-            streakCount: currentStreak,
-            walletBalance: { $max: [0, { $subtract: [{ $ifNull: ['$walletBalance', 0] }, 5] }] },
-          },
-        },
-      ],
-      { updatePipeline: true },
-    );
+    if (!(await removeCycleLog(req.userId, dateKey, clientTodayKey))) {
+      return sendResponse(res, HTTP_STATUS.OK, 'No log for this day', { deleted: false });
+    }
 
     logger.info('cycle_log_deleted', {
       action: 'cycle_log_deleted',

@@ -282,6 +282,43 @@ export const getAccountDeletionOtpEmailTemplate = ({ firstName, otp, expiryMinut
   return emailLayout('Confirm your Nura account deletion', content);
 };
 
+/** "Forgot password" code (controllers/passwordResetController.js). */
+export const getPasswordResetOtpEmailTemplate = ({ firstName, otp, expiryMinutes }) => {
+  const content = `
+    <span class="badge">Reset your password</span>
+    <h2 style="margin-top: 0; color: ${BRAND.foreground}; font-size: 24px; font-weight: 600;">Hi ${escapeHtml(firstName) || 'there'},</h2>
+    <p>Use this code in the app to choose a new password.</p>
+
+    <div style="text-align: center; margin: 32px 0;">
+      <span style="display: inline-block; font-family: 'Courier New', monospace; font-size: 36px; font-weight: 700; letter-spacing: 10px; color: ${BRAND.foreground}; background-color: ${BRAND.surfaceSoft}; padding: 16px 24px; border-radius: 12px;">
+        ${otp}
+      </span>
+    </div>
+
+    <p>It works for <strong>${expiryMinutes} minutes</strong>. Never share it: nobody from Nura will ask for it.</p>
+    <p>If you didn't ask for this, ignore this email. Your password stays the same.</p>
+    <div class="divider"></div>
+    <p style="margin-bottom: 0;">Warmly,</p>
+    <p style="font-weight: 600; margin-top: 4px; color: ${BRAND.primary};">The Nura Team</p>
+  `;
+  return emailLayout('Reset your Nura password', content);
+};
+
+/** Tells the owner their password was reset, in case it wasn't them. */
+export const getPasswordChangedTemplate = ({ firstName }) => {
+  const content = `
+    <span class="badge">Password changed</span>
+    <h2 style="margin-top: 0; color: ${BRAND.foreground}; font-size: 24px; font-weight: 600;">Hi ${escapeHtml(firstName) || 'there'},</h2>
+    <p>Your Nura password was just changed, and your other devices were signed out.</p>
+    <p>If this was you, there's nothing to do.</p>
+    <p><strong>If it wasn't you</strong>, use "Forgot password?" on the login screen to set a new one now, and check that nobody else can open your email.</p>
+    <div class="divider"></div>
+    <p style="margin-bottom: 0;">Warmly,</p>
+    <p style="font-weight: 600; margin-top: 4px; color: ${BRAND.primary};">The Nura Team</p>
+  `;
+  return emailLayout('Your Nura password was changed', content);
+};
+
 /**
  * Second sign-in step for staff and doctors (utils/loginSecurity.js): the
  * code asked for after the password.

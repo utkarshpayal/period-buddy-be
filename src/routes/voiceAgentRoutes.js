@@ -22,6 +22,13 @@ router.post(
 );
 
 /**
+ * @route   POST /api/voice-agent/undo
+ * @desc    Take back the last thing voice mode saved to the day log
+ * @access  Private
+ */
+router.post('/undo', authenticate, voiceAgentController.undoLastAction);
+
+/**
  * @route   POST /api/voice-agent/checkin-call
  * @desc    Trigger an outbound Samvaad "call me now" cycle check-in call for
  *          the logged-in user

@@ -226,6 +226,32 @@ export const validateConfirmSelfDeletion = [
     .withMessage('Confirmation code must be numeric'),
 ];
 
+const resetEmail = () =>
+  body('email')
+    .trim()
+    .notEmpty()
+    .withMessage('Email is required')
+    .isEmail()
+    .withMessage(ERROR_MESSAGES.INVALID_EMAIL)
+    .normalizeEmail({ gmail_remove_dots: false });
+
+const resetCode = () =>
+  body('code')
+    .trim()
+    .matches(/^\d{6}$/)
+    .withMessage('The code must be 6 digits');
+
+// Forgot password: request a code, check it, set the new password.
+export const validateRequestPasswordReset = [resetEmail()];
+export const validateVerifyPasswordReset = [resetEmail(), resetCode()];
+export const validateResetPassword = [
+  resetEmail(),
+  resetCode(),
+  body('newPassword')
+    .custom(validatePasswordStrength)
+    .withMessage(ERROR_MESSAGES.INVALID_PASSWORD_FORMAT),
+];
+
 export const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {

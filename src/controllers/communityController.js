@@ -19,25 +19,11 @@ import {
   isExpertComment,
   publicExpert,
 } from '../utils/communityExpert.js';
-
-const ANONYMOUS_USER = { firstName: 'Anonymous', lastName: '', profilePicture: null };
+import { AUTHOR_FIELDS, publicAuthor, storedAnonymity } from '../utils/communityAuthor.js';
 
 // A post is auto-hidden (isActive: false) once this many distinct users have
 // reported it — see reportPost below. No real admin review queue exists yet.
 const COMMUNITY_REPORT_AUTO_HIDE_THRESHOLD = 5;
-
-/**
- * Resolve author for a post or comment:
- * - If isAnonymous AND the requester is NOT the author → mask with ANONYMOUS_USER
- * - If isAnonymous AND the requester IS the author → return real user + isOwn flag
- * - If not anonymous → return real user as-is
- */
-const resolveAuthor = (authorObj, authorId, requestingUserId) => {
-  const isOwn = String(authorId) === String(requestingUserId);
-  if (isOwn)
-    return { ...((authorObj?.toObject ? authorObj.toObject() : authorObj) || {}), isOwn: true };
-  return ANONYMOUS_USER;
-};
 
 /**
  * Shape a post's poll for the client: expose option vote counts + total, plus
@@ -102,15 +88,11 @@ const serializePost = (
   // Resolve post author
   const postAuthorId = object.userId?._id ?? object.userId;
   const isPostOwn = String(postAuthorId) === String(requestingUserId);
-  let resolvedPostUser;
-  if (object.isAnonymous) {
-    // Anonymous post: mask for others, reveal (with isOwn) for the author
-    resolvedPostUser = resolveAuthor(object.userId, postAuthorId, requestingUserId);
-  } else {
-    // Non-anonymous post: show real user, but still attach isOwn for the author
-    const rawUser = object.userId?.toObject ? object.userId.toObject() : object.userId;
-    resolvedPostUser = isPostOwn ? { ...(rawUser || {}), isOwn: true } : rawUser;
-  }
+  const postAuthor = publicAuthor({
+    author: object.userId,
+    isAnonymous: object.isAnonymous,
+    isOwn: isPostOwn,
+  });
 
   // Resolve each comment's author. Skipped entirely for the feed, where the
   // bodies aren't rendered — only the count is.
@@ -121,28 +103,21 @@ const serializePost = (
         const commentAuthorId = comment.userId?._id ?? comment.userId;
         const isCommentOwn = String(commentAuthorId) === String(requestingUserId);
 
-        let resolvedCommentUser;
-        if (comment.isAnonymous) {
-          // Anonymous comment: mask for others, reveal (with isOwn) for the author
-          resolvedCommentUser = isCommentOwn
-            ? {
-                ...((comment.userId?.toObject ? comment.userId.toObject() : comment.userId) || {}),
-                isOwn: true,
-              }
-            : ANONYMOUS_USER;
-        } else {
-          // Non-anonymous comment: show real user, but still attach isOwn for the author
-          const rawUser = comment.userId?.toObject ? comment.userId.toObject() : comment.userId;
-          resolvedCommentUser = isCommentOwn ? { ...(rawUser || {}), isOwn: true } : rawUser;
-        }
-
-        return { ...comment, id: comment._id, userId: resolvedCommentUser };
+        return {
+          ...comment,
+          id: comment._id,
+          ...publicAuthor({
+            author: comment.userId,
+            isAnonymous: comment.isAnonymous,
+            isOwn: isCommentOwn,
+          }),
+        };
       });
 
   return {
     ...object,
     id: object._id,
-    userId: resolvedPostUser,
+    ...postAuthor,
     comments,
     commentsCount: totalCommentCount,
     expertAnswerCount: object.expertAnswerCount ?? 0,
@@ -218,7 +193,7 @@ export const getPosts = async (req, res, next) => {
         .skip(skip)
         .limit(Number(limit))
         .select('-comments -likedBy -pollVotes')
-        .populate('userId', 'firstName lastName profilePicture'),
+        .populate('userId', AUTHOR_FIELDS),
       CommunityPost.countDocuments(filter),
       User.findById(req.userId).select('savedCommunityPosts reportedCommunityPosts'),
     ]);
@@ -306,13 +281,14 @@ export const createPost = async (req, res, next) => {
       return sendError(res, HTTP_STATUS.BAD_REQUEST, tagError);
     }
 
+    const author = await User.findById(req.userId).select('anonymousCommunityMode');
     const created = await CommunityPost.create({
       userId: req.userId,
       title,
       content: content.trim(),
       category,
       tags: normalizedTags,
-      isAnonymous: normalizeBoolean(isAnonymous, true),
+      isAnonymous: storedAnonymity(normalizeBoolean(isAnonymous, true), author),
       attachments: normalizeAttachments(attachments),
       ...(normalizedPoll ? { poll: normalizedPoll } : {}),
     });
@@ -328,20 +304,25 @@ export const createPost = async (req, res, next) => {
     // Populate userId so serializePost can set isOwn:true for the creator
     const [post, user] = await Promise.all([
       CommunityPost.findById(created._id)
-        .populate('userId', 'firstName lastName profilePicture')
-        .populate('comments.userId', 'firstName lastName profilePicture'),
+        .populate('userId', AUTHOR_FIELDS)
+        .populate('comments.userId', AUTHOR_FIELDS),
       User.findById(req.userId).select('savedCommunityPosts reportedCommunityPosts'),
     ]);
 
     const serialized = serializePost(post, user, req.userId);
 
     try {
-      broadcastToRoom('community', {
-        type: 'community_notification',
-        notificationType: 'post',
-        senderId: req.userId,
-        post: serialized,
-      });
+      // Shaped for everyone else (`serialized` is the author's own view), and
+      // never with the sender's id: it would tell members' posts apart.
+      broadcastToRoom(
+        'community',
+        {
+          type: 'community_notification',
+          notificationType: 'post',
+          post: serializePost(post, null, null),
+        },
+        { exceptUserId: req.userId },
+      );
     } catch (wsErr) {
       logger.warn('ws_broadcast_failed', { error: wsErr.message });
     }
@@ -361,8 +342,8 @@ export const getPostById = async (req, res, next) => {
 
     const [post, user] = await Promise.all([
       CommunityPost.findOne({ _id: req.params.id, isActive: true })
-        .populate('userId', 'firstName lastName profilePicture')
-        .populate('comments.userId', 'firstName lastName profilePicture'),
+        .populate('userId', AUTHOR_FIELDS)
+        .populate('comments.userId', AUTHOR_FIELDS),
       User.findById(req.userId).select('savedCommunityPosts reportedCommunityPosts'),
     ]);
     if (!post) return sendError(res, HTTP_STATUS.NOT_FOUND, 'Post not found');
@@ -424,7 +405,6 @@ export const toggleLike = async (req, res, next) => {
         broadcastToRoom(`user_${post.userId}`, {
           type: 'community_notification',
           notificationType: 'like',
-          senderId: req.userId,
           postId: post._id,
         });
       } catch (wsErr) {
@@ -454,11 +434,11 @@ export const addComment = async (req, res, next) => {
 
     const [post, author] = await Promise.all([
       CommunityPost.findOne({ _id: req.params.id, isActive: true }),
-      User.findById(req.userId).select('firstName lastName profilePicture'),
+      User.findById(req.userId).select(AUTHOR_FIELDS),
     ]);
     if (!post) return sendError(res, HTTP_STATUS.NOT_FOUND, 'Post not found');
 
-    const anonymous = normalizeBoolean(isAnonymous, true);
+    const anonymous = storedAnonymity(normalizeBoolean(isAnonymous, true), author);
 
     post.comments.push({
       userId: req.userId,
@@ -473,14 +453,6 @@ export const addComment = async (req, res, next) => {
     const comment =
       rawComment && typeof rawComment.toObject === 'function' ? rawComment.toObject() : rawComment;
 
-    // Always return the real author info to the commenter (isOwn: true),
-    // even when the comment is anonymous — other users will see "Anonymous".
-    const resolvedUser = anonymous
-      ? { ...(author?.toObject ? author.toObject() : author), isOwn: true }
-      : author?.toObject
-        ? author.toObject()
-        : author;
-
     logger.info('community_comment_added', {
       action: 'community_comment_added',
       userId: req.userId,
@@ -489,16 +461,20 @@ export const addComment = async (req, res, next) => {
     });
 
     try {
-      broadcastToRoom('community', {
-        type: 'community_notification',
-        notificationType: 'comment',
-        senderId: req.userId,
-        postId: post._id,
-        comment: {
-          ...comment,
-          userId: author?.toObject ? author.toObject() : author,
+      broadcastToRoom(
+        'community',
+        {
+          type: 'community_notification',
+          notificationType: 'comment',
+          postId: post._id,
+          comment: {
+            ...comment,
+            id: comment._id,
+            ...publicAuthor({ author, isAnonymous: anonymous }),
+          },
         },
-      });
+        { exceptUserId: req.userId },
+      );
     } catch (wsErr) {
       logger.warn('ws_broadcast_failed', { error: wsErr.message });
     }
@@ -508,7 +484,6 @@ export const addComment = async (req, res, next) => {
         broadcastToRoom(`user_${post.userId}`, {
           type: 'community_notification',
           notificationType: 'comment',
-          senderId: req.userId,
           postId: post._id,
           commentId: comment._id,
         });
@@ -518,7 +493,11 @@ export const addComment = async (req, res, next) => {
     }
 
     return sendResponse(res, HTTP_STATUS.CREATED, 'Comment added', {
-      comment: { ...comment, id: comment._id, userId: resolvedUser },
+      comment: {
+        ...comment,
+        id: comment._id,
+        ...publicAuthor({ author, isAnonymous: anonymous, isOwn: true }),
+      },
       commentsCount: post.comments.length,
     });
   } catch (error) {
