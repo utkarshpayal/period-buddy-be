@@ -41,6 +41,7 @@ import ReelComment from '../models/ReelComment.js';
 import Doctor from '../models/Doctor.js';
 import DoctorAvailability from '../models/DoctorAvailability.js';
 import Consultation from '../models/Consultation.js';
+import PrescriptionRecord from '../models/PrescriptionRecord.js';
 import ConsultationMessage from '../models/ConsultationMessage.js';
 import ChangeRequest from '../models/ChangeRequest.js';
 import CycleLog from '../models/CycleLog.js';
@@ -545,6 +546,7 @@ export const purgeAccount = async (userId) => {
     ForestLog.deleteMany({ userId }),
     ForestGarden.deleteMany({ userId }),
     ConsultationMessage.deleteMany({ consultationId: { $in: consultationIds } }),
+    PrescriptionRecord.deleteMany({ userId }),
     Consultation.deleteMany({ _id: { $in: unpaidIds } }),
     Consultation.updateMany(
       { _id: { $in: paidIds } },

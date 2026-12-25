@@ -66,7 +66,7 @@ export const notifyUserLive = (userId, payload) => {
   if (userId) broadcastToRoom(`user_${userId}`, payload);
 };
 
-const notifyPatient = async (consultation, { title, body, data = {} }) => {
+export const notifyPatient = async (consultation, { title, body, data = {} }) => {
   try {
     await Notification.create({
       userId: consultation.userId,

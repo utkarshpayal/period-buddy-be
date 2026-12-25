@@ -323,7 +323,7 @@ function determineTag(r) {
   if (g === 'cycle') return 'Cycle Tracking';
   if (g === 'habit') return 'Habits & Wellness';
   if (g === 'forest') return 'Wellness Forest';
-  if (g === 'consultation') return 'Consultations';
+  if (g === 'consultation' || g === 'prescription') return 'Consultations';
   if (g === 'doctor') return 'Doctor Portal';
   if (g === 'partner') return 'Partner Sync';
   if (g === 'buddy') return 'Anonymous Period Buddy';

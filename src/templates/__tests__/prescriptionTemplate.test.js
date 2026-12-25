@@ -87,8 +87,8 @@ test('leaves out what the doctor has not filled in', () => {
     issuedAt,
   });
   assert.doesNotMatch(html, /Reg\. No\./);
-  assert.match(html, /<span>Name<\/span><b>Patient<\/b>/);
-  assert.match(html, /<span>Age\/Sex<\/span><b>—<\/b>/);
+  assert.match(html, /<h2>Patient<\/h2>/);
+  assert.match(html, /<dt>Age \/ Sex<\/dt><dd>—<\/dd>/);
 });
 
 const rx = {
@@ -126,7 +126,9 @@ test('a structured prescription prints a medicine table and every section', () =
   });
   assert.match(html, /<table class="meds">/);
   assert.match(html, /TAB\. FOLIC ACID 5 MG/);
-  assert.match(html, /<span class="dose"><b>1<\/b><i>–<\/i><b>0<\/b><i>–<\/i><b>0<\/b><\/span>/);
+  assert.match(html, /data-label="Morning"><b>1<\/b>/);
+  assert.match(html, /class="slot off" data-label="Night"><b>–<\/b>/);
+  assert.match(html, /colspan="3" data-label="How often">Once a week</);
   assert.match(html, /Once a week/);
   assert.match(html, /<small>With milk<\/small>/);
   for (const text of [

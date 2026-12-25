@@ -225,6 +225,17 @@ router.patch(
   authorize('doctor'),
   doctorController.setPrescription,
 );
+/**
+ * @route   POST /api/doctor/consultations/:id/prescription/cancel
+ * @desc    Withdraw a prescription (its QR check then says cancelled; the patient is notified)
+ * @access  Private (doctor)
+ */
+router.post(
+  '/consultations/:id/prescription/cancel',
+  authenticate,
+  authorize('doctor'),
+  doctorController.cancelPrescription,
+);
 router.patch(
   '/consultations/:id/complete',
   authenticate,
