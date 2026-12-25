@@ -107,8 +107,9 @@ export const ensurePrescriptionRecord = async ({ consultation, doctor, patient }
 
 /** @returns the check page's data, or null for a link Nura never issued. */
 export const checkPrescription = async (token) => {
-  if (!TOKEN.test(String(token || ''))) return null;
-  const record = await PrescriptionRecord.findOne({ token });
+  // Only ever a plain string in the query, never an object or array from the body.
+  if (typeof token !== 'string' || !TOKEN.test(token)) return null;
+  const record = await PrescriptionRecord.findOne({ token: { $eq: token } });
   if (!record) return null;
   const newer = await PrescriptionRecord.exists({
     consultationId: record.consultationId,

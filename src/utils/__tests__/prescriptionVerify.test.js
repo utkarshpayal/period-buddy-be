@@ -67,7 +67,7 @@ test('saving again is a new version even with the same words', () => {
 });
 
 test('a malformed code is refused before the database is asked', async () => {
-  for (const bad of ['', undefined, { $ne: null }, 'short', 'x'.repeat(23)]) {
+  for (const bad of ['', undefined, { $ne: null }, ['a'.repeat(22)], 'short', 'x'.repeat(23)]) {
     assert.equal(await checkPrescription(bad), null);
   }
 });
