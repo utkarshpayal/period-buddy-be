@@ -66,8 +66,8 @@ const getAvatarSeed = (name) =>
     .slice(0, 2)
     .toUpperCase() || 'PB';
 
-const fullName = (user) =>
-  (user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '') || 'Period Buddy';
+/** Buddies are strangers: they only ever see each other's first name. */
+const buddyName = (user) => user?.firstName?.trim().split(/\s+/)[0] || 'Period Buddy';
 
 /** Stable sorted member pair so a pairing maps to exactly one document. */
 const memberPair = (a, b) => [String(a), String(b)].sort();
@@ -80,7 +80,7 @@ const pairKeyOf = (a, b) => memberPair(a, b).join('_');
  * Not persisted — this is the shape the matches list and nominate resolution use.
  */
 const buildCandidateCard = (candidate, candidateSettings, viewerSettings) => {
-  const alias = fullName(candidate);
+  const alias = buddyName(candidate);
   const score = scoreBuddyCompatibility(viewerSettings, candidateSettings, {
     aLastActive: viewerSettings?.updatedAt,
     bLastActive: candidateSettings?.updatedAt ?? candidate.lastLogin,
@@ -109,12 +109,12 @@ const projectMatchForUser = async (match, requesterId) => {
   const otherId = match.members.find((m) => String(m) !== String(requesterId));
 
   const [otherUser, otherSettings, viewerSettings] = await Promise.all([
-    User.findById(otherId).select('firstName lastName lastLogin'),
+    User.findById(otherId).select('firstName lastLogin'),
     CycleSettings.findOne({ userId: otherId }),
     CycleSettings.findOne({ userId: requesterId }),
   ]);
 
-  const alias = fullName(otherUser);
+  const alias = buddyName(otherUser);
   const score = scoreBuddyCompatibility(viewerSettings, otherSettings, {
     aLastActive: viewerSettings?.updatedAt,
     bLastActive: otherSettings?.updatedAt ?? otherUser?.lastLogin,
@@ -177,7 +177,7 @@ export const getBuddyMatches = async (req, res, next) => {
     // cycle) can still track their own cycle and is a valid buddy, but
     // clinicians and workspace staff must never be offered as Period Buddies.
     const pool = await User.find({ _id: { $ne: req.userId }, ...BUDDY_ELIGIBLE_FILTER })
-      .select('firstName lastName lastLogin')
+      .select('firstName lastLogin')
       .limit(CANDIDATE_POOL);
     const poolIds = pool.map((u) => u._id);
 
@@ -268,7 +268,7 @@ export const nominateBuddy = async (req, res, next) => {
     }
 
     const candidate = await User.findOne({ _id: matchId, ...BUDDY_ELIGIBLE_FILTER }).select(
-      'firstName lastName lastLogin',
+      'firstName lastLogin',
     );
     if (!candidate) {
       return sendError(res, HTTP_STATUS.NOT_FOUND, 'Buddy match not found');

@@ -175,6 +175,12 @@ const userSchema = new mongoose.Schema(
     selfDeleteOtpAttempts: { type: Number, default: 0, select: false },
     selfDeleteLastSentAt: { type: Date, select: false },
 
+    // "Forgot password" code (utils/passwordReset.js), hashed like the others.
+    resetOtpHash: { type: String, select: false },
+    resetOtpExpiresAt: { type: Date, select: false },
+    resetOtpAttempts: { type: Number, select: false },
+    resetLastSentAt: { type: Date, select: false },
+
     // Community feed — saved posts and self-reported posts (used by communityController)
     savedCommunityPosts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'CommunityPost' }],
     reportedCommunityPosts: [

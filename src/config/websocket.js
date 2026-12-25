@@ -327,8 +327,10 @@ export const isUserInRoom = (room, userId) =>
  * Broadcasts a message to all clients in a specific room
  * @param {string} room - Room name
  * @param {object} payload - Data to send
+ * @param {object} [options]
+ * @param {string} [options.exceptUserId] - Skip this user's own connections
  */
-export const broadcastToRoom = (room, payload) => {
+export const broadcastToRoom = (room, payload, { exceptUserId } = {}) => {
   if (!rooms.has(room)) {
     return;
   }
@@ -341,6 +343,9 @@ export const broadcastToRoom = (room, payload) => {
   });
 
   for (const client of clients) {
+    if (exceptUserId && String(clientMetadata.get(client)?.userId) === String(exceptUserId)) {
+      continue;
+    }
     if (client.readyState === 1) {
       // WebSocket.OPEN
       client.send(data);

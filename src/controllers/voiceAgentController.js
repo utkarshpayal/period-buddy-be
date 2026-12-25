@@ -22,7 +22,24 @@ import {
 import CycleSettings from '../models/CycleSettings.js';
 import CycleLog from '../models/CycleLog.js';
 import User from '../models/User.js';
-import { upsertCycleLog } from './cycleController.js';
+import Habit from '../models/Habit.js';
+import { removeCycleLog, upsertCycleLog } from './cycleController.js';
+import { toggleHabitForDay } from './habitController.js';
+import {
+  buildUndo,
+  claimsAction,
+  describeDayLog,
+  describeHistory,
+  dropUnsaidFlow,
+  findHabit,
+  isBlankLog,
+  mergeVoiceLog,
+  normalizeVoiceLog,
+  onlyChanges,
+  planUndo,
+  sanitizeScreens,
+  voiceActionsPrompt,
+} from '../utils/voiceAgent.js';
 import {
   CALL_LIMITS,
   DEFAULT_TZ_OFFSET_MINUTES,
@@ -44,10 +61,10 @@ import {
 import CheckinCall from '../models/CheckinCall.js';
 import Notification from '../models/Notification.js';
 
-// Actions the voice agent is currently allowed to perform. Kept to a single
-// action for now (per the initial "log today's entry" use case) so the
-// response contract can grow additional actions later without breaking
-// existing clients.
+// The one action of the original contract (propose → confirm → save), still
+// served to app builds that don't send `screens`. Newer builds get
+// `converseWithActions` below: it saves, opens screens, ticks habits and
+// undoes straight away.
 const SUPPORTED_ACTIONS = ['log_cycle_entry'];
 
 const CYCLE_LOG_FIELDS = [
@@ -89,7 +106,7 @@ You MUST reply with ONLY a single JSON object (no markdown, no extra text) match
 Rules:
 - Never invent field values the user didn't say or clearly imply.
 - flow must be one of: none, light, medium, heavy, spotting. mood: happy, calm, emotional, tired, sad, anxious, irritable, neutral, energetic. energy: low, medium, steady, high. digestion: normal, constipated, diarrhea, bloated. skin: clear, oily, dry, acne. discharge: none, sticky, creamy, watery, egg-white.
-- symptoms, medication, and exercise are free-text lists.
+- symptoms, medication, and exercise are free-text lists. waterIntake is the day's total in ml (a glass is 250), weight is kg, temperature is °C.
 - Once the user says yes/confirm/save it to a type "action_confirm" message you sent, move on — do not ask again.
 - If the user is just asking a question (e.g. "how do I know if my PMS is normal?"), always use type "answer".
 - Share general education only. Never diagnose, and never name a medicine dose. If something sounds serious (very heavy bleeding, fainting, severe pain, fever with pelvic pain, bleeding in pregnancy, thoughts of self-harm), say clearly that they should get medical help now instead of logging or reassuring.
@@ -128,14 +145,10 @@ const languageInstruction = (language) =>
     ? `\n\nWrite every spoken text field in ${LANGUAGE_NAMES[language] || `the language with code "${language}"`}, in its native script, never in Latin letters. JSON keys and enum values (flow, mood, ...) stay in English.`
     : '';
 
-const parseAgentReply = (raw) => {
+export const parseAgentReply = (raw) => {
   try {
-    // Models occasionally wrap JSON in a code fence despite instructions.
-    const cleaned = raw
-      .trim()
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/, '');
+    // Models occasionally wrap the JSON in a code fence or a sentence.
+    const cleaned = raw.includes('{') ? raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1) : raw;
     const parsed = JSON.parse(cleaned);
     if (parsed && typeof parsed === 'object' && parsed.type) {
       return parsed;
@@ -143,6 +156,8 @@ const parseAgentReply = (raw) => {
   } catch {
     // Fall through to the plain-text fallback below.
   }
+  // Broken JSON must never be read out loud.
+  if (raw.includes('{')) return { type: 'unclear' };
   return { type: 'answer', text: raw.trim() };
 };
 
@@ -185,6 +200,241 @@ const describeVoiceCycleContext = async (userId, todayKey) => {
   }
 };
 
+// The few lines the server words itself, when the model's own sentence would
+// be wrong (nothing was saved) or is missing.
+const SPOKEN = {
+  logged: { en: "Done, I've logged that.", hi: 'हो गया, मैंने लिख लिया।' },
+  undone: { en: "Okay, I've taken that back.", hi: 'ठीक है, मैंने उसे हटा दिया।' },
+  nothingToUndo: {
+    en: "There's nothing from this chat to take back.",
+    hi: 'इस बातचीत में हटाने के लिए कुछ नहीं है।',
+  },
+  future: {
+    en: "I can't log days that haven't happened yet. Want me to log it for today?",
+    hi: 'आने वाले दिनों का लॉग अभी नहीं हो सकता। क्या आज के लिए लिख दूँ?',
+  },
+  unchanged: {
+    en: 'Your log already says that, so nothing changed.',
+    hi: 'आपके लॉग में पहले से यही है, इसलिए कुछ नहीं बदला।',
+  },
+  whatToLog: { en: 'Sure, what should I log?', hi: 'ज़रूर, क्या लिखूँ?' },
+  noHabit: {
+    en: "I couldn't find that habit in your list.",
+    hi: 'यह आदत आपकी लिस्ट में नहीं मिली।',
+  },
+  habitAlready: { en: "That one's already ticked for today.", hi: 'यह आज के लिए पहले से पूरा है।' },
+  habitDone: { en: 'Done, ticked for today.', hi: 'हो गया, आज के लिए पूरा।' },
+  opening: { en: 'Opening it now.', hi: 'अभी खोल रही हूँ।' },
+  cantOpen: { en: "I can't open that one from here.", hi: 'यह मैं यहाँ से नहीं खोल सकती।' },
+  unclear: {
+    en: "Sorry, I didn't get that. Say it once more?",
+    hi: 'माफ़ कीजिए, समझ नहीं आया। एक बार फिर कहेंगे?',
+  },
+};
+const spoken = (language, key) => SPOKEN[key][language === 'hi-IN' ? 'hi' : 'en'];
+
+const VOICE_LOG_SELECT = '-__v';
+
+/** Adds what was said to the day's log (never replacing it) and works out how to undo that. */
+const saveVoiceLog = async (req, payload) => {
+  const { dateKey, fields: heard } = normalizeVoiceLog(payload, clientTodayKey(req));
+  // Hydrated, not lean: encrypted fields are decrypted on the document.
+  const doc = await CycleLog.findOne({ userId: req.userId, dateKey }).select(VOICE_LOG_SELECT);
+  const existing = doc ? doc.toObject() : null;
+  const fields = onlyChanges(heard, existing);
+  if (!Object.keys(fields).length)
+    return { cycleLog: doc, tokensEarned: 0, dateKey, unchanged: true };
+  const merged = mergeVoiceLog(fields, existing);
+  // `symptoms` is always sent, but only undone when the person spoke about it:
+  // a chip tapped by hand since then must survive.
+  const { symptoms, ...others } = merged;
+  const touched = fields.symptoms || fields.removeSymptoms ? { ...others, symptoms } : others;
+  const { cycleLog, tokensEarned } = await upsertCycleLog(req.userId, {
+    // Kept as they are: this upsert doesn't merge them itself.
+    ...(existing?.isIntimate ? { isIntimate: true } : {}),
+    ...merged,
+    dateKey,
+    timezoneOffsetMinutes: req.get('X-Timezone-Offset') ?? req.body.timezoneOffsetMinutes,
+  });
+  return {
+    cycleLog,
+    tokensEarned,
+    dateKey,
+    saved: fields,
+    undo: buildUndo(dateKey, touched, existing),
+  };
+};
+
+const undoVoiceLog = async (req, undo) => {
+  const plan = planUndo(undo);
+  if (!plan) return false;
+  const { dateKey, created, $set, $unset } = plan;
+  const update = {
+    ...(Object.keys($set).length ? { $set } : {}),
+    ...(Object.keys($unset).length ? { $unset } : {}),
+  };
+  const log = await CycleLog.findOneAndUpdate({ userId: req.userId, dateKey }, update, {
+    new: true,
+    runValidators: true,
+  });
+  if (!log) return false;
+  // The save made this day's log: if nothing else was added since, it goes too.
+  if (created && isBlankLog(log.toObject())) {
+    await removeCycleLog(req.userId, dateKey, clientTodayKey(req));
+  }
+  return true;
+};
+
+/**
+ * One turn for app builds that send `screens` (the screen keys they can
+ * open): the model picks one action and it happens in this request, so the
+ * person never has to confirm twice. Every save comes back with `undo`, which
+ * the app shows as a button and sends again when someone says "undo".
+ */
+const converseWithActions = async (req, screens) => {
+  const { transcript, language, pendingAction, undo } = req.body;
+  const todayKey = clientTodayKey(req);
+  const canLog = req.body.role !== 'viewer';
+
+  const [cycleContext, todayLog, habits] = canLog
+    ? await Promise.all([
+        describeVoiceCycleContext(req.userId, todayKey),
+        CycleLog.findOne({ userId: req.userId, dateKey: todayKey }),
+        Habit.find({ userId: req.userId, isActive: true }).select('title completedDates').limit(30),
+      ])
+    : ['', null, []];
+
+  const context = [`Today is ${todayKey} (${weekdayOf(todayKey)}).`];
+  if (canLog) {
+    if (cycleContext) context.push(`Their cycle right now: ${cycleContext}`);
+    context.push(`Already logged today: ${describeDayLog(todayLog?.toObject())}.`);
+    context.push(
+      habits.length
+        ? `Their habits: ${habits
+            .map((h) => `${h.title}${h.completedDates.includes(todayKey) ? ' (done today)' : ''}`)
+            .join('; ')}.`
+        : 'They have no habits yet.',
+    );
+    if (pendingAction?.payload) {
+      const { fields } = normalizeVoiceLog(pendingAction.payload, todayKey);
+      context.push(
+        `You just asked for a missing detail of a log. Known so far: ${JSON.stringify(fields)}. If they answer it, "log" everything together; if they say no or change the subject, drop it.`,
+      );
+    }
+  }
+
+  const system = [
+    withAiSafety(voiceActionsPrompt({ screens, canLog })) +
+      (languageInstruction(language) ||
+        '\n\nThis message was in English: write "text" in English, whatever language earlier turns used.'),
+    context.join(' '),
+    describeHistory(sanitizeHistory(req.body.history)),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const said = transcript.trim().slice(0, 1000);
+  const askModel = async (nudge = '') =>
+    parseAgentReply(
+      await createChatCompletion({
+        messages: [
+          { role: 'system', content: system },
+          {
+            role: 'user',
+            content: `They just said: "${said}"\n\n${nudge}Reply with the one JSON object, "text" in ${LANGUAGE_NAMES[language] || 'English'}.`,
+          },
+        ],
+        maxTokens: 500,
+        temperature: 0.2,
+      }),
+    );
+  // A reply that says it did something without the action (or isn't readable)
+  // gets one more try, then an honest "say it again" instead of a false "done".
+  const unusable = (r) => r.type === 'unclear' || (r.type === 'answer' && claimsAction(r.text));
+  let reply = await askModel();
+  if (unusable(reply)) {
+    reply = await askModel(
+      'If they asked you to log, undo, tick or open something, use that action, not "answer". ',
+    );
+  }
+  // "Undo" with nothing to undo is nearly always "remove the cramps".
+  if (reply.type === 'undo' && !planUndo(undo)) {
+    reply = await askModel(
+      'There is no last save to undo. If they named something to remove, use "log" with removeSymptoms. ',
+    );
+  }
+  if (unusable(reply)) reply = { type: 'unclear' };
+  if (reply.payload) reply.payload = dropUnsaidFlow(reply.payload, said);
+  const text = typeof reply.text === 'string' ? reply.text.trim() : '';
+  const answer = (key) => ({ type: 'answer', text: spoken(language, key) });
+
+  if (reply.type === 'open') {
+    if (!screens.includes(reply.screen)) return answer('cantOpen');
+    return {
+      type: 'open',
+      screen: reply.screen,
+      text:
+        language === 'hi-IN' ? spoken(language, 'opening') : text || spoken(language, 'opening'),
+    };
+  }
+  if (canLog && reply.type === 'log') {
+    const log = normalizeVoiceLog(reply.payload, todayKey);
+    if (log.future) return answer('future');
+    if (log.empty) return answer('whatToLog');
+    const result = await saveVoiceLog(req, reply.payload);
+    // Already there (or asked to remove something that wasn't).
+    if (result.unchanged) return answer('unchanged');
+    return {
+      type: 'action_result',
+      action: 'log_cycle_entry',
+      text: text || spoken(language, 'logged'),
+      ...result,
+    };
+  }
+  if (canLog && reply.type === 'ask') {
+    const { fields, dateKey } = normalizeVoiceLog(reply.payload, todayKey);
+    return {
+      type: 'action_proposal',
+      action: 'log_cycle_entry',
+      payload: { ...fields, dateKey },
+      followUpQuestion: text || spoken(language, 'whatToLog'),
+    };
+  }
+  if (canLog && reply.type === 'habit') {
+    const habit = findHabit(habits, reply.habit);
+    if (!habit) return answer('noHabit');
+    if (habit.completedDates.includes(todayKey)) return answer('habitAlready');
+    const result = await toggleHabitForDay(req.userId, habit._id, todayKey);
+    if (!result) return answer('noHabit');
+    return {
+      type: 'habit_result',
+      habit: { id: result.id, title: habit.title, streak: result.streak },
+      text: text || spoken(language, 'habitDone'),
+    };
+  }
+  if (canLog && reply.type === 'undo') {
+    if (!(await undoVoiceLog(req, undo))) return answer('nothingToUndo');
+    return { type: 'undo_result', text: text || spoken(language, 'undone') };
+  }
+  return text ? { type: 'answer', text } : answer('unclear');
+};
+
+/**
+ * POST /api/voice-agent/undo — takes back the last voice save, for the
+ * overlay's Undo button and a spoken "undo" (no AI, so it always works).
+ */
+export const undoLastAction = async (req, res, next) => {
+  try {
+    const undone = await undoVoiceLog(req, req.body?.undo);
+    if (!undone) return sendError(res, HTTP_STATUS.BAD_REQUEST, 'There is nothing to take back');
+    return sendResponse(res, HTTP_STATUS.OK, 'Voice log undone', { undone: true });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const weekdayOf = (dateKey) =>
+  dateFromDateKey(dateKey).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+
 /** POST /api/voice-agent/converse — one turn of the voice agent conversation */
 export const converse = async (req, res, next) => {
   try {
@@ -204,8 +454,7 @@ export const converse = async (req, res, next) => {
           `Unsupported action: ${pendingAction.action}`,
         );
       }
-      const payload = { dateKey: clientTodayKey(req), ...pendingAction.payload };
-      const { cycleLog, tokensEarned } = await upsertCycleLog(req.userId, payload);
+      const { cycleLog, tokensEarned } = await saveVoiceLog(req, pendingAction.payload);
       return sendResponse(res, HTTP_STATUS.OK, 'Action executed', {
         type: 'action_result',
         action: pendingAction.action,
@@ -236,6 +485,17 @@ export const converse = async (req, res, next) => {
       );
     }
 
+    const screens = sanitizeScreens(req.body.screens);
+    if (screens) {
+      const reply = await converseWithActions(req, screens);
+      logger.info('voice_agent_turn', {
+        action: 'voice_agent_turn',
+        userId: req.userId,
+        replyType: reply.type,
+      });
+      return sendResponse(res, HTTP_STATUS.OK, 'Agent replied', reply);
+    }
+
     const todayKey = clientTodayKey(req);
     const contextLines = [`Today's dateKey is ${todayKey}.`];
     const cycleContext = await describeVoiceCycleContext(req.userId, todayKey);
@@ -259,6 +519,10 @@ export const converse = async (req, res, next) => {
     });
 
     const agentReply = parseAgentReply(reply);
+    if (agentReply.type === 'unclear') {
+      agentReply.type = 'answer';
+      agentReply.text = spoken(language, 'unclear');
+    }
 
     if (agentReply.type === 'action_proposal' || agentReply.type === 'action_confirm') {
       if (!SUPPORTED_ACTIONS.includes(agentReply.action)) {

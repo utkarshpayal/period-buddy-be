@@ -200,17 +200,19 @@ export const answerPost = async (req, res, next) => {
 
     // Live update for anyone with the feed open, same event as a member's comment.
     try {
-      broadcastToRoom('community', {
-        type: 'community_notification',
-        notificationType: 'comment',
-        senderId: req.userId,
-        postId: post._id,
-        comment: serializeExpertComment(saved, null),
-      });
+      broadcastToRoom(
+        'community',
+        {
+          type: 'community_notification',
+          notificationType: 'comment',
+          postId: post._id,
+          comment: serializeExpertComment(saved, null),
+        },
+        { exceptUserId: req.userId },
+      );
       broadcastToRoom(`user_${post.userId}`, {
         type: 'community_notification',
         notificationType: 'comment',
-        senderId: req.userId,
         postId: post._id,
         commentId: saved._id,
       });
