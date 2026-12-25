@@ -22,6 +22,7 @@ import { initWebSocket } from './src/config/websocket.js';
 // Route imports
 import authRoutes from './src/routes/authRoutes.js';
 import questionAnswerRoutes from './src/routes/questionAnswerRoutes.js';
+import prescriptionRoutes from './src/routes/prescriptionRoutes.js';
 import cycleRoutes from './src/routes/cycleRoutes.js';
 import habitRoutes from './src/routes/habitRoutes.js';
 import consultationRoutes from './src/routes/consultationRoutes.js';
@@ -224,6 +225,7 @@ app.use('/api/cycle', cycleRoutes);
 app.use('/api/habits', habitRoutes);
 app.use('/api/symptom-records', symptomRecordRoutes);
 app.use('/api/consultation', consultationRoutes);
+app.use('/api/prescriptions', prescriptionRoutes);
 app.use('/api/partner', partnerRoutes);
 app.use('/api/health-issues', healthIssueRoutes);
 app.use('/api/blogs', blogRoutes);

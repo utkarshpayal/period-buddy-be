@@ -10,45 +10,10 @@ import { aiAllowed } from '../utils/privacy.js';
 import { getSettings, getUsageTier, hasFeatureAccess } from '../utils/subscriptionAccess.js';
 import { consumeQuota, releaseQuota } from '../utils/usageQuota.js';
 import { limitFor } from '../utils/pricing.js';
+import { buildReportCycle } from '../utils/reportStats.js';
+import { ageOn } from '../templates/prescriptionTemplate.js';
 
 const MAX_CONTEXT_DOCS = 20;
-
-const MOOD_LABELS = {
-  happy: 'Happy',
-  calm: 'Calm',
-  emotional: 'Emotional',
-  tired: 'Tired',
-  sad: 'Sad',
-  anxious: 'Anxious',
-  irritable: 'Irritable',
-  neutral: 'Neutral',
-  energetic: 'Energetic',
-};
-
-const FLOW_LABELS = { heavy: 'Heavy', medium: 'Medium', light: 'Light', spotting: 'Spotting' };
-
-function tally(values) {
-  const counts = new Map();
-  values.forEach((value) => {
-    if (!value) return;
-    counts.set(value, (counts.get(value) || 0) + 1);
-  });
-  return Array.from(counts.entries())
-    .map(([label, value]) => ({ label, value }))
-    .sort((a, b) => b.value - a.value);
-}
-
-function average(values) {
-  const present = values.filter((v) => typeof v === 'number' && !Number.isNaN(v));
-  if (!present.length) return null;
-  return Math.round((present.reduce((sum, v) => sum + v, 0) / present.length) * 10) / 10;
-}
-
-function trendPoints(logs, field) {
-  return logs
-    .filter((log) => typeof log[field] === 'number')
-    .map((log) => ({ dateKey: log.dateKey, value: log[field] }));
-}
 
 /** POST /api/reports/health-report — a single aggregated payload (cycle-log
  * stats + uploaded-document breakdown + an AI analysis of both) for the
@@ -90,35 +55,11 @@ export const getHealthReport = async (req, res, next) => {
       );
     }
 
-    const flowLogs = logs.filter((log) => log.flow && log.flow !== 'none');
-    const cycle = {
-      daysLogged: logs.length,
-      periodDays: flowLogs.length,
-      symptomCounts: tally(logs.flatMap((log) => log.symptoms || []))
-        .slice(0, 8)
-        .map((item) => ({
-          ...item,
-          label: item.label.charAt(0).toUpperCase() + item.label.slice(1),
-        })),
-      moodCounts: tally(logs.map((log) => log.mood)).map((item) => ({
-        ...item,
-        label: MOOD_LABELS[item.label] || item.label,
-      })),
-      flowCounts: tally(flowLogs.map((log) => log.flow)).map((item) => ({
-        ...item,
-        label: FLOW_LABELS[item.label] || item.label,
-      })),
-      averages: {
-        sleepHours: average(logs.map((log) => log.sleepHours)),
-        waterIntake: average(logs.map((log) => log.waterIntake)),
-        stressLevel: average(logs.map((log) => log.stressLevel)),
-      },
-      trends: {
-        sleepHours: trendPoints(logs, 'sleepHours'),
-        waterIntake: trendPoints(logs, 'waterIntake'),
-        stressLevel: trendPoints(logs, 'stressLevel'),
-      },
-    };
+    const cycle = buildReportCycle(logs, {
+      age: ageOn(req.user?.dateOfBirth, end),
+      startKey,
+      endKey,
+    });
 
     // The AI summary is the paid, doctor-ready part: it needs `health_reports`
     // access and counts toward the monthly report allowance. The stats above

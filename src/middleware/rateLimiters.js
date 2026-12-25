@@ -175,6 +175,15 @@ export const togetherGuestLimiter = rateLimit({
   message: { success: false, message: 'Too many requests, please try again later.' },
 });
 
+/** The public prescription check (POST /api/prescriptions/verify), keyed by IP. */
+export const prescriptionVerifyLimiter = rateLimit({
+  windowMs: toInt(process.env.RX_VERIFY_RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000),
+  max: toInt(process.env.RX_VERIFY_RATE_LIMIT_MAX, 60),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many checks. Please wait a few minutes and try again.' },
+});
+
 /**
  * No-op passthrough used when rate limiting is disabled (e.g. local dev), so
  * call sites can mount a limiter unconditionally without branching.

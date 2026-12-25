@@ -56,9 +56,11 @@ import { DEFAULT_TIME_ZONE, isValidTimeZone, zonedParts } from '../utils/timezon
 import {
   cancelConsultationRecord,
   hasSessionStarted,
+  notifyPatient,
   notifyUserLive,
 } from '../utils/consultationLifecycle.js';
 import { buildPrescriptionDocument } from '../utils/prescriptionDocument.js';
+import PrescriptionRecord from '../models/PrescriptionRecord.js';
 import { savePrescriptionDocument } from '../utils/prescriptionDocumentStore.js';
 import { cleanRx, rxToText } from '../utils/prescriptionRx.js';
 import { assertAllowedUpload } from '../utils/fileValidation.js';
@@ -1348,6 +1350,7 @@ export const setPrescription = async (req, res, next) => {
     // Free text replaces a structured one, so the two never disagree.
     consultation.rx = rx;
     consultation.prescribedAt = new Date();
+    consultation.prescriptionCancelledAt = undefined;
     await consultation.save();
     await consultation.populate(patientPopulate('firstName lastName email profilePicture'));
     // Straight into the patient's Documents. Never fails the save: a miss is
@@ -1367,6 +1370,48 @@ export const setPrescription = async (req, res, next) => {
     });
 
     return sendResponse(res, HTTP_STATUS.OK, 'Prescription saved', consultation);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/doctor/consultations/:id/prescription/cancel — withdraw it: the
+ * QR check, the page and the saved PDF all say so, and the patient is told.
+ * Works after the session too, since a mistake is often found later. */
+export const cancelPrescription = async (req, res, next) => {
+  try {
+    const { error, code, consultation } = await loadOwnedConsultation(req.userId, req.params.id);
+    if (error) return sendError(res, code, error);
+    if (!consultation.prescription?.trim()) {
+      return sendError(res, HTTP_STATUS.NOT_FOUND, 'No prescription for this consultation yet');
+    }
+    if (consultation.prescriptionCancelledAt) {
+      return sendError(res, HTTP_STATUS.CONFLICT, 'This prescription is already cancelled');
+    }
+    // The check first: a failure after this must never leave it reading valid.
+    await buildPrescriptionDocument(consultation); // makes sure it has a record
+    const cancelledAt = new Date();
+    await PrescriptionRecord.updateMany({ consultationId: consultation._id }, { cancelledAt });
+    consultation.prescriptionCancelledAt = cancelledAt;
+    await consultation.save();
+    try {
+      await savePrescriptionDocument(consultation._id);
+    } catch (docError) {
+      logger.error('prescription_document_save_failed', {
+        action: 'prescription_document_save_failed',
+        consultationId: String(consultation._id),
+        error: docError.message,
+      });
+    }
+    await notifyPatient(consultation, {
+      title: 'Prescription cancelled',
+      body: 'Your doctor cancelled this prescription. Please do not use it. Message your doctor or book again for a new one.',
+    });
+    broadcastToRoom(`consultation_${consultation._id}`, {
+      event: 'prescription_updated',
+      consultationId: String(consultation._id),
+    });
+    return sendResponse(res, HTTP_STATUS.OK, 'Prescription cancelled', consultation);
   } catch (error) {
     next(error);
   }
