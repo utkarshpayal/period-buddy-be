@@ -1,5 +1,6 @@
 import express from 'express';
 import * as authController from '../controllers/authController.js';
+import * as passwordResetController from '../controllers/passwordResetController.js';
 import * as twoFactorController from '../controllers/twoFactorController.js';
 import {
   validateChangePassword,
@@ -11,6 +12,9 @@ import {
   validateResendOtp,
   validateSignup,
   validateVerifyOtp,
+  validateRequestPasswordReset,
+  validateVerifyPasswordReset,
+  validateResetPassword,
   validateRequestSelfDeletion,
   validateConfirmSelfDeletion,
   handleValidationErrors,
@@ -73,6 +77,48 @@ router.post(
   validateResendOtp,
   handleValidationErrors,
   authController.resendOtp,
+);
+
+/**
+ * @route   POST /api/auth/password/forgot
+ * @desc    Forgot password, step 1: email a code (same answer for any address)
+ * @access  Public
+ */
+router.post(
+  '/password/forgot',
+  sensitiveLimiter,
+  otpLimiter,
+  validateRequestPasswordReset,
+  handleValidationErrors,
+  passwordResetController.requestPasswordReset,
+);
+
+/**
+ * @route   POST /api/auth/password/verify
+ * @desc    Forgot password, step 2: check the code
+ * @access  Public
+ */
+router.post(
+  '/password/verify',
+  sensitiveLimiter,
+  otpLimiter,
+  validateVerifyPasswordReset,
+  handleValidationErrors,
+  passwordResetController.verifyPasswordResetCode,
+);
+
+/**
+ * @route   POST /api/auth/password/reset
+ * @desc    Forgot password, step 3: set the new password and sign in
+ * @access  Public
+ */
+router.post(
+  '/password/reset',
+  sensitiveLimiter,
+  otpLimiter,
+  validateResetPassword,
+  handleValidationErrors,
+  passwordResetController.resetPassword,
 );
 
 /**

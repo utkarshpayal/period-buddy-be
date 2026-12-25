@@ -30,6 +30,10 @@ export const ERROR_MESSAGES = {
   OTP_MAX_ATTEMPTS: 'Too many incorrect attempts. Please request a new code.',
   OTP_RESEND_TOO_SOON: 'Please wait a moment before requesting another code.',
 
+  // Forgot password: one message for every failure, so it can't be used to
+  // find out which emails have an account.
+  RESET_CODE_INVALID: "That code isn't right or has expired. Check it, or ask for a new one.",
+
   // Google Sign-In Errors
   GOOGLE_TOKEN_MISSING: 'Google ID token is required',
   GOOGLE_EMAIL_MISSING: 'Your Google account has no email address to sign in with',
@@ -61,5 +65,8 @@ export const SUCCESS_MESSAGES = {
   ONBOARDING_COMPLETE: 'Onboarding completed successfully',
   FILE_UPLOADED: 'File uploaded successfully',
   SELF_DELETE_OTP_SENT: 'A confirmation code has been sent to that email address',
+  RESET_CODE_SENT: 'If that email has an account, a code is on its way',
+  RESET_CODE_VALID: 'Code confirmed',
+  PASSWORD_RESET: 'Password changed successfully',
   SELF_DELETE_COMPLETE: 'Account and all associated data permanently deleted',
 };

@@ -103,8 +103,13 @@ test('home sections merge in saved order and keep unsaved ones', () => {
   assert.equal(parsed.sections.length, 2);
   const merged = mergeHomeSections(parsed.sections);
   assert.equal(merged.length, HOME_SECTIONS.length);
-  assert.equal(merged[0].key, 'insights');
-  assert.equal(merged[0].visible, false);
+  const insights = merged.find((s) => s.key === 'insights');
+  assert.equal(insights.order, 0);
+  assert.equal(insights.visible, false);
+  assert.equal(merged.find((s) => s.key === 'statPills').order, 1);
+  // Unsaved blocks keep their catalog place: the cycle card leads.
+  assert.equal(merged.find((s) => s.key === 'phaseHero').order, 0);
+  assert.equal(merged.find((s) => s.key === 'careCta').visible, true);
   assert.ok(parseHomeSections([{ key: 'nope', order: 0 }]).error);
 });
 

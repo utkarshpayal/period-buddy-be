@@ -20,6 +20,12 @@ import { userRoleEnum } from '../enums/enums.js';
 import logger from '../utils/logger.js';
 import { accountStateOf, isDeletedAccount } from '../utils/accountStatus.js';
 import { suspendAccount } from '../utils/accountLifecycle.js';
+import {
+  analyticsWindow,
+  buildTrend,
+  dailyPipeline,
+  parseAnalyticsDays,
+} from '../utils/analyticsTrends.js';
 
 // Safe, non-sensitive projection for user listings/detail. Sensitive fields
 // (password, OTP hashes, invite tokens) are already `select: false` on the
@@ -41,6 +47,14 @@ const NOT_DELETED_FILTER = { deletedAt: null, email: { $not: /^deleted_/ } };
  * Query: ?search= &role= &status=active|suspended|deleted &page= &limit=
  * Each row carries `accountStatus` ('active' | 'suspended' | 'deleted').
  */
+// ?sort= for the Users list; anything else falls back to newest first.
+export const USER_SORTS = {
+  newest: { createdAt: -1 },
+  oldest: { createdAt: 1 },
+  last_login: { lastLogin: -1, createdAt: -1 },
+  name: { firstName: 1, lastName: 1, createdAt: -1 },
+};
+
 export const listUsers = async (req, res, next) => {
   try {
     const { page, limit, skip } = getPagination(req.query, { limit: 20, maxLimit: 100 });
@@ -68,7 +82,7 @@ export const listUsers = async (req, res, next) => {
     const [users, total] = await Promise.all([
       User.find(filter)
         .select(USER_LIST_FIELDS)
-        .sort({ createdAt: -1 })
+        .sort(USER_SORTS[req.query.sort] ?? USER_SORTS.newest)
         .skip(skip)
         .limit(limit)
         .lean(),
@@ -181,7 +195,16 @@ export const setUserStatus = async (req, res, next) => {
       action: AUDIT_ACTIONS.USER_STATUS_CHANGED,
       resourceType: 'user',
       resourceId: user._id,
-      metadata: { isActive, email: user.email, role: user.role },
+      // Optional here so older admin panels keep working; the panel asks for one.
+      metadata: {
+        isActive,
+        email: user.email,
+        role: user.role,
+        reason:
+          typeof req.body.reason === 'string' && req.body.reason.trim()
+            ? req.body.reason.trim().slice(0, 300)
+            : undefined,
+      },
     });
 
     logger.info('admin_user_status_changed', {
@@ -202,12 +225,16 @@ export const setUserStatus = async (req, res, next) => {
 /**
  * GET /api/admin/analytics — Super Admin: platform-wide operational metrics.
  * Aggregate counts only — no personally identifying or health data.
+ * ?days=7|30|90 (default 30) sets the window of `trends`: daily sign-ups,
+ * bookings and paid consultation revenue, with the total of the window before.
  */
 export const getAnalytics = async (req, res, next) => {
   try {
     const now = Date.now();
     const last7 = new Date(now - 7 * 24 * 60 * 60 * 1000);
     const last30 = new Date(now - 30 * 24 * 60 * 60 * 1000);
+    const days = parseAnalyticsDays(req.query.days);
+    const { previousFrom } = analyticsWindow(days, now);
 
     const [
       totalUsers,
@@ -224,6 +251,9 @@ export const getAnalytics = async (req, res, next) => {
       activeSchemes,
       totalBlogs,
       totalReels,
+      signupRows,
+      bookingRows,
+      revenueRows,
     ] = await Promise.all([
       User.countDocuments(NOT_DELETED_FILTER),
       User.countDocuments({ isActive: true, ...NOT_DELETED_FILTER }),
@@ -245,6 +275,9 @@ export const getAnalytics = async (req, res, next) => {
       GovernmentBenefit.countDocuments({ isActive: true }),
       Blog.countDocuments({}),
       Reel.countDocuments({}),
+      User.aggregate(dailyPipeline({}, previousFrom)),
+      Consultation.aggregate(dailyPipeline({}, previousFrom)),
+      Consultation.aggregate(dailyPipeline({ paymentStatus: 'paid' }, previousFrom, '$amountPaid')),
     ]);
 
     const roleMap = usersByRole.reduce((acc, r) => ({ ...acc, [r._id || 'unknown']: r.count }), {});
@@ -270,6 +303,12 @@ export const getAnalytics = async (req, res, next) => {
       },
       schemes: { total: totalSchemes, active: activeSchemes },
       content: { blogs: totalBlogs, reels: totalReels },
+      trends: {
+        days,
+        signups: buildTrend(signupRows, days, now),
+        bookings: buildTrend(bookingRows, days, now),
+        revenue: buildTrend(revenueRows, days, now),
+      },
       generatedAt: new Date().toISOString(),
     });
   } catch (error) {

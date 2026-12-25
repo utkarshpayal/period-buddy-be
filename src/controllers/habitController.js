@@ -150,99 +150,106 @@ export const createHabit = async (req, res, next) => {
   }
 };
 
+/**
+ * Ticks or unticks a habit for `todayKey`, with its streak and points. Null
+ * when it isn't this person's habit. Shared by the toggle endpoint and Nura's
+ * voice mode.
+ */
+export const toggleHabitForDay = async (userId, habitId, todayKey) => {
+  // A deleted (soft-deleted) habit can't be completed or earn tokens.
+  const habit = await Habit.findOne({ _id: habitId, userId, isActive: true });
+  if (!habit) return null;
+
+  const alreadyDone = habit.completedDates.includes(todayKey);
+
+  let tokensAwarded = 0;
+  if (alreadyDone) {
+    // Uncomplete. The wallet decrement is gated on the *result* of the
+    // delete, not the prior `alreadyDone` read — two concurrent toggles
+    // both reading alreadyDone=true would otherwise both decrement, but
+    // only the request whose delete actually removed the row (deletedCount
+    // 1) gets to touch the wallet; the other's delete is a no-op (already
+    // gone) and it skips the decrement entirely.
+    const { deletedCount } = await HabitCompletion.deleteOne({
+      habitId: habit._id,
+      dateKey: todayKey,
+    });
+    if (deletedCount > 0) {
+      habit.completedDates = habit.completedDates.filter((d) => d !== todayKey);
+      habit.streak = habitStreak(habit.completedDates, todayKey);
+      tokensAwarded = -(habit.rewardPoints || 30);
+      const updatedUser = await User.findByIdAndUpdate(
+        userId,
+        { $inc: { walletBalance: tokensAwarded } },
+        { new: true },
+      );
+      // Preserve the previous non-negative floor without reintroducing a
+      // read-then-write race: clamp only if the atomic $inc pushed it
+      // below 0, in a second, separately-atomic update.
+      if (updatedUser && updatedUser.walletBalance < 0) {
+        await User.updateOne({ _id: userId }, { $set: { walletBalance: 0 } });
+      }
+    }
+  } else {
+    // Complete. HabitCompletion's unique (habitId, dateKey) index is the
+    // atomic gate: only the first of two concurrent "complete" requests
+    // for the same day successfully creates the row and earns tokens — the
+    // second hits E11000 and is treated as a no-op instead of also
+    // crediting the wallet (the previous read-then-$inc pattern let both
+    // through, since the completedDates.includes(todayKey) check above and
+    // the wallet $inc were never part of the same atomic operation).
+    try {
+      await HabitCompletion.create({
+        habitId: habit._id,
+        userId,
+        dateKey: todayKey,
+        rewardPoints: habit.rewardPoints || 30,
+      });
+    } catch (error) {
+      if (error?.code === 11000) {
+        return {
+          id: habit._id,
+          completed: true,
+          streak: habit.streak,
+          tokensAwarded: 0,
+        };
+      }
+      throw error;
+    }
+    habit.completedDates.push(todayKey);
+    habit.streak = habitStreak(habit.completedDates, todayKey);
+    tokensAwarded = habit.rewardPoints || 30;
+    await User.findByIdAndUpdate(userId, { $inc: { walletBalance: tokensAwarded } });
+  }
+
+  await habit.save();
+
+  logger.info('habit_toggled', {
+    action: 'habit_toggled',
+    userId,
+    habitId: habit._id,
+    completed: !alreadyDone,
+    streak: habit.streak,
+    tokensAwarded,
+  });
+
+  return {
+    id: habit._id,
+    completed: !alreadyDone,
+    streak: habit.streak,
+    tokensAwarded,
+  };
+};
+
 /** PATCH /api/habits/:id/toggle — Toggle habit completion for today */
 export const toggleHabit = async (req, res, next) => {
   try {
     if (!isValidObjectId(req.params.id)) {
       return sendError(res, HTTP_STATUS.BAD_REQUEST, 'Invalid habit id');
     }
-
-    // A deleted (soft-deleted) habit can't be completed or earn tokens.
-    const habit = await Habit.findOne({ _id: req.params.id, userId: req.userId, isActive: true });
-    if (!habit) {
-      return sendError(res, HTTP_STATUS.NOT_FOUND, 'Habit not found');
-    }
-
-    const todayKey = clientTodayKey(req);
-    const alreadyDone = habit.completedDates.includes(todayKey);
-
-    let tokensAwarded = 0;
-    if (alreadyDone) {
-      // Uncomplete. The wallet decrement is gated on the *result* of the
-      // delete, not the prior `alreadyDone` read — two concurrent toggles
-      // both reading alreadyDone=true would otherwise both decrement, but
-      // only the request whose delete actually removed the row (deletedCount
-      // 1) gets to touch the wallet; the other's delete is a no-op (already
-      // gone) and it skips the decrement entirely.
-      const { deletedCount } = await HabitCompletion.deleteOne({
-        habitId: habit._id,
-        dateKey: todayKey,
-      });
-      if (deletedCount > 0) {
-        habit.completedDates = habit.completedDates.filter((d) => d !== todayKey);
-        habit.streak = habitStreak(habit.completedDates, todayKey);
-        tokensAwarded = -(habit.rewardPoints || 30);
-        const updatedUser = await User.findByIdAndUpdate(
-          req.userId,
-          { $inc: { walletBalance: tokensAwarded } },
-          { new: true },
-        );
-        // Preserve the previous non-negative floor without reintroducing a
-        // read-then-write race: clamp only if the atomic $inc pushed it
-        // below 0, in a second, separately-atomic update.
-        if (updatedUser && updatedUser.walletBalance < 0) {
-          await User.updateOne({ _id: req.userId }, { $set: { walletBalance: 0 } });
-        }
-      }
-    } else {
-      // Complete. HabitCompletion's unique (habitId, dateKey) index is the
-      // atomic gate: only the first of two concurrent "complete" requests
-      // for the same day successfully creates the row and earns tokens — the
-      // second hits E11000 and is treated as a no-op instead of also
-      // crediting the wallet (the previous read-then-$inc pattern let both
-      // through, since the completedDates.includes(todayKey) check above and
-      // the wallet $inc were never part of the same atomic operation).
-      try {
-        await HabitCompletion.create({
-          habitId: habit._id,
-          userId: req.userId,
-          dateKey: todayKey,
-          rewardPoints: habit.rewardPoints || 30,
-        });
-      } catch (error) {
-        if (error?.code === 11000) {
-          return sendResponse(res, HTTP_STATUS.OK, 'Habit toggled', {
-            id: habit._id,
-            completed: true,
-            streak: habit.streak,
-            tokensAwarded: 0,
-          });
-        }
-        throw error;
-      }
-      habit.completedDates.push(todayKey);
-      habit.streak = habitStreak(habit.completedDates, todayKey);
-      tokensAwarded = habit.rewardPoints || 30;
-      await User.findByIdAndUpdate(req.userId, { $inc: { walletBalance: tokensAwarded } });
-    }
-
-    await habit.save();
-
-    logger.info('habit_toggled', {
-      action: 'habit_toggled',
-      userId: req.userId,
-      habitId: habit._id,
-      completed: !alreadyDone,
-      streak: habit.streak,
-      tokensAwarded,
-    });
-
-    return sendResponse(res, HTTP_STATUS.OK, 'Habit toggled', {
-      id: habit._id,
-      completed: !alreadyDone,
-      streak: habit.streak,
-      tokensAwarded,
-    });
+    const result = await toggleHabitForDay(req.userId, req.params.id, clientTodayKey(req));
+    if (!result) return sendError(res, HTTP_STATUS.NOT_FOUND, 'Habit not found');
+    return sendResponse(res, HTTP_STATUS.OK, 'Habit toggled', result);
   } catch (error) {
     next(error);
   }

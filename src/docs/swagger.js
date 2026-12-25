@@ -70,7 +70,7 @@ const customCss = `
 const swaggerOptions = {
   customSiteTitle: 'Nura Care API Docs',
   customCss,
-  customfavIcon: 'https://thenura.com/favicon.ico',
+  customfavIcon: 'https://thenura.care/logo.png',
   swaggerOptions: {
     persistAuthorization: true,
     displayRequestDuration: true,

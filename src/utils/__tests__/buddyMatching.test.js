@@ -37,7 +37,15 @@ test('compatibility is always clamped to [55, 99]', () => {
 test('missing settings still yields a valid, non-zero card', () => {
   const result = scoreBuddyCompatibility(null, null);
   assert.ok(result.compatibility >= 55 && result.compatibility <= 99);
-  assert.ok(Array.isArray(result.similarities) && result.similarities.length === 3);
+  // Nothing is known about either person, so nothing is claimed.
+  assert.deepEqual(result.similarities, []);
+});
+
+test('similarities only claim what is true of both', () => {
+  const same = scoreBuddyCompatibility(settings(28, 5), settings(28, 5)).similarities;
+  assert.deepEqual(same, ['28-day cycle', 'same phase right now', 'similar period length']);
+  const apart = scoreBuddyCompatibility(settings(28, 3), settings(38, 7)).similarities;
+  assert.ok(!apart.some((s) => /cycle|period length/.test(s)));
 });
 
 test('cycleOverlapDays shrinks as cycle-length gap grows', () => {

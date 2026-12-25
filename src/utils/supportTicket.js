@@ -10,6 +10,8 @@ export const SUPPORT_CATEGORIES = [
   { id: 'payments', label: 'Payments / Subscription' },
   { id: 'consultation', label: 'Consultation' },
   { id: 'bug', label: 'Bug / App issue' },
+  // Profile → Send feedback: ideas and opinions about the app, not a problem.
+  { id: 'feedback', label: 'App feedback' },
   { id: 'other', label: 'Other' },
 ];
 export const SUPPORT_CATEGORY_IDS = SUPPORT_CATEGORIES.map((c) => c.id);

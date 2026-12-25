@@ -188,6 +188,16 @@ Payload:
 
 Response: updated user object.
 
+### Forgot password (public)
+
+App accounts only (users and partners). Staff, doctors and suspended accounts get the same answers but no email: an administrator resets those.
+
+1. `POST /api/auth/password/forgot` `{ "email" }` → always `200` `{ email, expiresInMinutes }`, whether or not the address has an account. Codes last 10 minutes; a new one is sent at most every 30 seconds.
+2. `POST /api/auth/password/verify` `{ "email", "code" }` → `200` when the code is right (it then lasts another 10 minutes).
+3. `POST /api/auth/password/reset` `{ "email", "code", "newPassword" }` → `200` with the user in `data` and a new session in `token`. Every other device is signed out, a login lock is lifted and the owner gets a "password changed" email. A Google account gets a password this way and keeps Google sign-in.
+
+A wrong, expired, used or unknown code is always the same `400`. 5 wrong tries end a code.
+
 ### POST `/api/auth/change-password`
 
 Payload:
@@ -937,18 +947,20 @@ Response:
     "matches": [
       {
         "id": "matchId",
-        "alias": "Mystic Peony",
-        "avatarSeed": "MP",
+        "alias": "Asmita",
+        "avatarSeed": "A",
         "cyclePhase": "Ovulation Phase",
         "cycleOverlapDays": 26,
         "compatibility": 95,
-        "similarities": ["28-Day Cycle"]
+        "similarities": ["28-day cycle"]
       }
     ],
     "activeLimit": 1
   }
 }
 ```
+
+`alias` is the other person's **first name only**, everywhere in this API. `similarities` lists only what is true of both people and can be empty. `cycleOverlapDays` is 28 minus the gap between the two cycle lengths.
 
 ### GET `/api/buddies/active`
 
@@ -1285,6 +1297,21 @@ Response (`data` is one of):
 { "type": "action_result", "action": "log_cycle_entry", "text": "Done — I've logged that for you.", "cycleLog": {}, "tokensEarned": 1 }
 ```
 
+**Direct actions** (current app): send `screens`, the keys of the screens this build can open (known keys: `utils/voiceAgent.js#VOICE_SCREENS`), plus `role` (`"viewer"` for a connected partner, who can't log) and `undo` (the last one received). The agent then acts in the same turn instead of proposing and confirming:
+
+```json
+{ "type": "action_result", "action": "log_cycle_entry", "text": "Done, I've logged medium flow.", "dateKey": "2026-12-25", "saved": { "flow": "medium" }, "undo": { "dateKey": "2026-12-25", "created": false, "before": { "flow": null } }, "cycleLog": {}, "tokensEarned": 1 }
+{ "type": "open", "screen": "documents", "text": "Opening your documents." }
+{ "type": "habit_result", "habit": { "id": "...", "title": "Evening walk", "streak": 3 }, "text": "..." }
+{ "type": "undo_result", "text": "..." }
+```
+
+`action_proposal` is still used for one missing detail ("My period started" → which flow). Spoken fields are added to the day, never replacing it; values are checked, future days refused, and an answer that claims an action it didn't take is retried, then replaced with "say it once more". Without `screens` the older propose → confirm flow applies.
+
+### POST `/api/voice-agent/undo`
+
+Body `{ "undo": <the object above> }`. Puts the touched fields back (and deletes the day's log if the voice save had created it and nothing else was added). `400` when there is nothing to take back. No AI, so it doesn't count as a message.
+
 ### Admin Q&A
 
 `POST /api/questions`, `PUT /api/questions/:id`, `DELETE /api/questions/:id`
@@ -1334,6 +1361,8 @@ Payload:
 ```
 
 `tags` are free-form (the app's "+ Add tag"): each is trimmed, a leading `#` and any character other than letters, digits, spaces, `-` and `_` are removed, and duplicates are dropped ignoring case. At most 5 tags of up to 24 characters each, otherwise `400`.
+
+**Who a post is from** (`utils/communityAuthor.js`, the same for comments and the live `community` socket events): a member's name shows only when the item was sent with `isAnonymous: false` **and** the author's `anonymousCommunityMode` (PATCH-able on the profile, on by default) is off now. So the mode wins over the request, and turning it on hides the name on older posts too. Others then get `userId: { firstName }` with no surname, photo or account id, otherwise `Anonymous`; the author's own items carry `userId.isOwn`. `isAnonymous` in responses is what others see. Socket events carry no `senderId` and aren't sent back to the sender.
 
 ### GET `/api/community/:id`
 
@@ -1728,6 +1757,20 @@ Create payload:
   "order": 1
 }
 ```
+
+## Admin users (app accounts)
+
+Staff only (`/api/admin/*`). Staff accounts, and removed staff, are managed from Team & Access: only a Super Admin can act on them here. A deleted account can't be changed. Every change below is written to the Audit log against the user, so the account's history shows it.
+
+| Method | Path | Permission | What it does |
+|---|---|---|---|
+| GET | `/api/admin/users?search=&role=&status=&sort=&page=&limit=` | `users.read` | List accounts. `status`: `active` \| `suspended` \| `deleted`. `sort`: `newest` (default) \| `oldest` \| `last_login` \| `name` |
+| GET | `/api/admin/users/:id` | `users.read` | One account plus counts (cycle logs, documents, consultations). Logged as `user.viewed` |
+| PATCH | `/api/admin/users/:id/status` | `users.manage` (else an approval request) | Body `{ isActive, reason? }`. Suspend or reactivate; suspending also signs them out. `reason` is optional for older panels; the panel always sends one |
+| GET | `/api/admin/users/:id/controls` | `users.read` | `{ sessions, entitlements, history }`: devices signed in (platform, app version, user agent, signed in / last active), plan history newest first (paid and granted, each with `state`: `active` \| `scheduled` \| `ended`, `grantedByAdmin`), and the last 25 team actions on the account (`action`, `actor`, `reason`, `createdAt`; views left out) |
+| POST | `/api/admin/users/:id/sign-out` | `users.manage` | Body `{ reason }` (5–300 characters). Ends every session. Not for your own account. Audit `user.signed_out_everywhere` |
+| POST | `/api/admin/users/:id/premium` | `subscriptions.read`; applied directly with `subscriptions.manage`, otherwise a pending approval (202) | Body `{ days: 1–365, reason }`. Free Premium (an `Entitlement` with `grantedByAdmin: true`, `amount: 0`, on the active `premium`-family plan) starting when any current Premium ends, so it extends rather than overlaps. 409 if no Premium plan is active. Audit `user.premium_granted` |
+| POST | `/api/admin/users/:id/premium/:entitlementId/revoke` | `subscriptions.manage` | Body `{ reason }`. Takes back an active grant the team made (status `cancelled`); a paid plan returns 409 (refund it through payments). Audit `user.premium_revoked` |
 
 ## Admin Push Notification Broadcasts
 
