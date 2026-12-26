@@ -161,6 +161,8 @@ export const STAFF_ROLES = {
 export const APPROVE_PERMISSION_BY_DEPARTMENT = {
   [DEPARTMENTS.CONTENT]: P.CONTENT_APPROVE,
   [DEPARTMENTS.APP]: P.APP_APPROVE,
+  // Doctors asking to change their locked profile details.
+  [DEPARTMENTS.CLINICAL]: P.DOCTORS_MANAGE,
 };
 
 export const isStaffRole = (role) => Object.hasOwn(STAFF_ROLES, role);

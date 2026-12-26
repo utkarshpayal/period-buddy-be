@@ -79,6 +79,18 @@ import {
   referrersFor,
 } from '../utils/referrals.js';
 import { statusFields } from '../utils/referralMath.js';
+import {
+  FIELD_LABELS,
+  LOCKED_FIELDS,
+  changedLockedFields,
+  isVerified,
+} from '../utils/doctorVerification.js';
+import {
+  VerificationError,
+  checkRegistration,
+  clearVerification,
+} from './doctorVerificationController.js';
+import { RegisterUnavailableError } from '../utils/nmcRegister.js';
 
 /**
  * Populate the patient on a consultation, but never expose a deleted
@@ -178,9 +190,13 @@ export class DoctorInviteError extends Error {
 /**
  * Create a doctor profile + login account and email the one-time
  * set-password link. Shared by the invite form and by approving a referral
- * (controllers/referralController.js). Throws DoctorInviteError.
+ * (controllers/referralController.js). Throws DoctorInviteError. `verified` is
+ * what checkRegistration returned, when the registration was checked first.
  */
-export const createDoctorInvite = async (fields, { referredBy, paused = false } = {}) => {
+export const createDoctorInvite = async (
+  fields,
+  { referredBy, paused = false, verified = null } = {},
+) => {
   const {
     name,
     email,
@@ -243,7 +259,11 @@ export const createDoctorInvite = async (fields, { referredBy, paused = false } 
       experience,
       hospital,
       avatarEmoji: avatarEmoji || '👩‍⚕️',
-      education: Array.isArray(education) ? education : [],
+      education:
+        Array.isArray(education) && education.length
+          ? education
+          : (verified?.verification.qualifications ?? []),
+      ...verified,
       // A gynac invited by a colleague (no admin review) starts with bookings
       // paused; they resume them once they've joined and checked their profile.
       isAvailable: !paused,
@@ -318,9 +338,22 @@ export const inviteDoctor = async (req, res, next) => {
 
     let invite;
     try {
-      invite = await createDoctorInvite(req.body, { referredBy: referrer?.name });
+      // `verification`: the registration check (checkRegistration). Older portal
+      // builds don't send it; those doctors start unverified.
+      const verified = req.body.verification
+        ? await checkRegistration(req.body.verification, {
+            name: req.body.name,
+            adminId: req.userId,
+          })
+        : null;
+      invite = await createDoctorInvite(req.body, { referredBy: referrer?.name, verified });
     } catch (error) {
-      if (error instanceof DoctorInviteError) return sendError(res, error.status, error.message);
+      if (error instanceof DoctorInviteError || error instanceof VerificationError) {
+        return sendError(res, error.status, error.message);
+      }
+      if (error instanceof RegisterUnavailableError) {
+        return sendError(res, HTTP_STATUS.SERVICE_UNAVAILABLE, error.message);
+      }
       throw error;
     }
     const { doctor, inviteUrl, inviteEmailDelivered } = invite;
@@ -371,6 +404,7 @@ export const inviteDoctor = async (req, res, next) => {
       resourceId: doctor._id,
       metadata: {
         email: doctor.email,
+        verification: doctor.verification?.source ?? 'unverified',
         ...(referral
           ? { referralId: String(referral._id), referrerDoctorId: String(referrer._id) }
           : {}),
@@ -419,6 +453,7 @@ export const listDoctorsForAdmin = async (req, res, next) => {
     }
 
     const query = Doctor.find(filter)
+      .select('+verificationReview')
       .populate('userId', 'email isActive mustSetPassword lastLogin twoFactor.totpEnabledAt')
       .sort({ createdAt: -1, _id: -1 });
 
@@ -471,11 +506,13 @@ export const updateDoctorByAdmin = async (req, res, next) => {
     const fee = cleanFeeUpdates(updates);
     if (fee.error) return sendError(res, HTTP_STATUS.BAD_REQUEST, fee.error);
 
-    const doctor = await Doctor.findByIdAndUpdate(req.params.id, fee.updates, {
-      new: true,
-      runValidators: true,
-    });
+    const doctor = await Doctor.findById(req.params.id).select('+verificationReview');
     if (!doctor) return sendError(res, HTTP_STATUS.NOT_FOUND, 'Doctor not found');
+    // The registration was checked against the old name.
+    const renamed = changedLockedFields(doctor, fee.updates).includes('name');
+    doctor.set(fee.updates);
+    if (renamed && isVerified(doctor)) clearVerification(doctor);
+    await doctor.save();
 
     await recordAudit({
       req,
@@ -655,7 +692,7 @@ export const deleteDoctorAccount = async (req, res, next) => {
     if (!isValidObjectId(req.params.id)) {
       return sendError(res, HTTP_STATUS.BAD_REQUEST, 'Invalid doctor id');
     }
-    const doctor = await Doctor.findById(req.params.id).select('+avatarKey');
+    const doctor = await Doctor.findById(req.params.id).select('+avatarKey +verificationReview');
     if (!doctor || doctor.deletedAt)
       return sendError(res, HTTP_STATUS.NOT_FOUND, 'Doctor not found');
 
@@ -686,6 +723,8 @@ export const deleteDoctorAccount = async (req, res, next) => {
 
     const avatarKey = doctor.avatarKey;
     doctor.deletedAt = new Date();
+    // Frees the registration, so the doctor can be added again later.
+    doctor.verificationReview = undefined;
     doctor.isAvailable = false;
     doctor.avatarUrl = undefined;
     doctor.avatarKey = undefined;
@@ -781,7 +820,8 @@ export const getMyProfile = async (req, res, next) => {
   }
 };
 
-/** PUT /api/doctor/me — update own profile. */
+/** PUT /api/doctor/me — update own profile. Identity and credentials are locked
+ * (LOCKED_FIELDS): those go through doctorVerificationController's requests. */
 export const updateMyProfile = async (req, res, next) => {
   try {
     const doctor = await getDoctorForUser(req.userId);
@@ -801,26 +841,19 @@ export const updateMyProfile = async (req, res, next) => {
       'licenses',
       'isAvailable',
     ]);
-    // Qualifications and registration numbers are printed on prescriptions:
-    // short, trimmed, non-empty strings only.
-    for (const key of ['education', 'licenses']) {
-      if (updates[key] === undefined) continue;
-      if (!Array.isArray(updates[key])) {
-        return sendError(res, HTTP_STATUS.BAD_REQUEST, `${key} must be a list`);
-      }
-      updates[key] = updates[key]
-        .map((v) => String(v ?? '').trim())
-        .filter(Boolean)
-        .slice(0, 10);
-      if (updates[key].some((v) => v.length > 80)) {
-        const what = key === 'licenses' ? 'registration number' : 'qualification';
-        return sendError(
-          res,
-          HTTP_STATUS.BAD_REQUEST,
-          `Each ${what} must be 80 characters or fewer`,
-        );
-      }
+    // Older portal builds send the whole profile, so only a real change counts.
+    const locked = changedLockedFields(doctor, updates);
+    if (locked.length) {
+      const what = locked.map((field) => FIELD_LABELS[field]).join(', ');
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        statusCode: HTTP_STATUS.FORBIDDEN,
+        code: 'PROFILE_LOCKED',
+        fields: locked,
+        message: `Only the Nura team can change your ${what}. Send a change request from My profile.`,
+      });
     }
+    for (const field of LOCKED_FIELDS) delete updates[field];
     const fee = cleanFeeUpdates(updates);
     if (fee.error) return sendError(res, HTTP_STATUS.BAD_REQUEST, fee.error);
 

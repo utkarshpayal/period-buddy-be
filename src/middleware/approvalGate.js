@@ -1,6 +1,7 @@
 import ChangeRequest from '../models/ChangeRequest.js';
 import User from '../models/User.js';
 import { hasPermission, isStaffRole } from '../config/permissions.js';
+import { userRoleEnum } from '../enums/enums.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
 import { sendResponse } from '../utils/sendResponse.js';
 import { recordAudit, AUDIT_ACTIONS } from '../utils/auditLog.js';
@@ -14,7 +15,12 @@ import { recordAudit, AUDIT_ACTIONS } from '../utils/auditLog.js';
 export const requesterIneligibilityReason = (requester, changeRequest) => {
   if (!requester) return 'The requester no longer exists';
   if (!requester.isActive || requester.deletedAt) return 'The requester no longer has access';
-  if (!isStaffRole(requester.role)) return 'The requester is no longer on the workspace team';
+  // Doctors aren't staff but may ask for changes to their own profile. A staff
+  // member who became a doctor is still caught by the role check below.
+  const isDoctorRequest =
+    requester.role === userRoleEnum.DOCTOR && changeRequest.requesterRole === userRoleEnum.DOCTOR;
+  if (!isStaffRole(requester.role) && !isDoctorRequest)
+    return 'The requester is no longer on the workspace team';
   if (changeRequest.requesterRole && requester.role !== changeRequest.requesterRole) {
     return "The requester's role has changed since this was requested";
   }
@@ -25,6 +31,12 @@ export const requesterIneligibilityReason = (requester, changeRequest) => {
 const handlers = new Map();
 
 export const getApprovalHandler = (key) => handlers.get(key);
+
+/** Register the handler for requests a controller creates itself (no gate). */
+export const registerApprovalHandler = (key, handler) => {
+  if (handlers.has(key)) throw new Error(`Duplicate approval handler key: ${key}`);
+  handlers.set(key, handler);
+};
 
 /**
  * Wrap a controller so users without `directPermission` get a pending
@@ -55,8 +67,7 @@ export const withApproval = (options, handler) => {
     summarize,
   } = options;
 
-  if (handlers.has(key)) throw new Error(`Duplicate approval handler key: ${key}`);
-  handlers.set(key, handler);
+  registerApprovalHandler(key, handler);
 
   // Named so scripts/generateSwaggerSpec.js can document the 202 response.
   return async function approvalGate(req, res, next) {

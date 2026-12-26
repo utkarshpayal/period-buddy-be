@@ -1,5 +1,6 @@
 import express from 'express';
 import * as doctorController from '../controllers/doctorController.js';
+import * as verificationController from '../controllers/doctorVerificationController.js';
 import * as twoFactorController from '../controllers/twoFactorController.js';
 import * as walletController from '../controllers/doctorWalletController.js';
 import * as referralController from '../controllers/referralController.js';
@@ -55,6 +56,45 @@ router.patch(
   authenticate,
   requirePermission(PERMISSIONS.DOCTORS_MANAGE),
   doctorController.updateDoctorByAdmin,
+);
+/**
+ * @route   GET /api/doctor/councils
+ * @desc    Medical councils a registration can belong to, and the NMC register's page
+ * @access  Private
+ */
+router.get('/councils', authenticate, verificationController.listCouncils);
+/**
+ * @route   POST /api/doctor/admin/register-lookup
+ * @desc    Find a registration on the NMC register ({ registrationNumber, councilCode, name })
+ * @access  Private (doctors.manage)
+ */
+router.post(
+  '/admin/register-lookup',
+  authenticate,
+  requirePermission(PERMISSIONS.DOCTORS_MANAGE),
+  verificationController.lookupRegistration,
+);
+/**
+ * @route   POST /api/doctor/admin/:id/verify
+ * @desc    Verify a doctor's registration ({ method, registrationNumber, councilCode, recordId?, note? })
+ * @access  Private (doctors.manage)
+ */
+router.post(
+  '/admin/:id/verify',
+  authenticate,
+  requirePermission(PERMISSIONS.DOCTORS_MANAGE),
+  verificationController.verifyDoctor,
+);
+/**
+ * @route   POST /api/doctor/admin/:id/unverify
+ * @desc    Take a doctor's verification back ({ note })
+ * @access  Private (doctors.manage)
+ */
+router.post(
+  '/admin/:id/unverify',
+  authenticate,
+  requirePermission(PERMISSIONS.DOCTORS_MANAGE),
+  verificationController.unverifyDoctor,
 );
 /**
  * @route   POST /api/doctor/admin/:id/avatar
@@ -127,6 +167,39 @@ router.delete(
 
 router.get('/me', authenticate, authorize('doctor'), doctorController.getMyProfile);
 router.put('/me', authenticate, authorize('doctor'), doctorController.updateMyProfile);
+/**
+ * @route   GET /api/doctor/me/change-requests
+ * @desc    My latest requests to change locked profile details
+ * @access  Private (doctor)
+ */
+router.get(
+  '/me/change-requests',
+  authenticate,
+  authorize('doctor'),
+  verificationController.listMyChangeRequests,
+);
+/**
+ * @route   POST /api/doctor/me/change-requests
+ * @desc    Ask the Nura team to change locked details ({ reason, name?, specialty?, experience?, qualifications?, registrationNumber?, medicalCouncil? })
+ * @access  Private (doctor)
+ */
+router.post(
+  '/me/change-requests',
+  authenticate,
+  authorize('doctor'),
+  verificationController.requestProfileChange,
+);
+/**
+ * @route   POST /api/doctor/me/change-requests/:id/cancel
+ * @desc    Withdraw my pending request
+ * @access  Private (doctor)
+ */
+router.post(
+  '/me/change-requests/:id/cancel',
+  authenticate,
+  authorize('doctor'),
+  verificationController.cancelMyChangeRequest,
+);
 /**
  * @route   POST /api/doctor/me/avatar
  * @desc    Upload own profile photo (multipart `file`, image up to 5 MB); DELETE removes it
