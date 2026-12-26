@@ -21,7 +21,15 @@ import {
  */
 
 /** Doctor fields a patient may see: no email, login account, keys or admin flags. */
-const PRIVATE_DOCTOR_FIELDS = ['email', 'userId', 'avatarKey', 'commissionBps', 'deletedAt', '__v'];
+const PRIVATE_DOCTOR_FIELDS = [
+  'email',
+  'userId',
+  'avatarKey',
+  'commissionBps',
+  'verificationReview',
+  'deletedAt',
+  '__v',
+];
 
 export const publicDoctor = (doctor) => {
   if (!doctor || typeof doctor !== 'object') return doctor;

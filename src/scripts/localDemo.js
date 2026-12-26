@@ -9,7 +9,8 @@
  * Can't touch real data: it never loads .env, always uses its own database
  * (nura_local_demo) on this machine, and drops the keys of every outside
  * service from the environment, so no email, push, AWS, payment or AI call is
- * possible (files go to a small stand-in for S3 on :5002). Sessions end when it stops (the signing key is made up per run).
+ * possible, except looking a doctor up on the public NMC register when an admin
+ * presses Search register (files go to a small stand-in for S3 on :5002). Sessions end when it stops (the signing key is made up per run).
  */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -104,7 +105,21 @@ const { DOCTORS, PRESCRIPTIONS, demoReportFiles, uploadDemoFile } =
   await import('../utils/demoDocuments.js');
 
 const DOCTOR_LOGIN = { email: DOCTORS[0].email, password: 'Demo@1234' };
+const ADMIN_LOGIN = { email: 'demo.admin@example.com', password: 'Demo@1234' };
 const PATIENT = { email: 'demo.patient@example.com', password: 'Demo@1234' };
+/** Every start: a Super Admin for the Admin Workspace (verify doctors, approve requests). */
+const ensureAdminLogin = async () => {
+  if (await User.exists({ email: ADMIN_LOGIN.email })) return;
+  await User.create({
+    ...ADMIN_LOGIN,
+    firstName: 'Demo',
+    lastName: 'Admin',
+    role: 'admin',
+    isEmailVerified: true,
+    isProfileComplete: true,
+  });
+};
+
 /**
  * Every start: a login for the first demo doctor and one session open right
  * now, since a prescription can only be written during a live session.
@@ -205,10 +220,12 @@ if (host !== '127.0.0.1' || name !== DB_NAME) {
 if (process.argv.includes('--reset')) await mongoose.connection.dropDatabase();
 if (!(await User.exists({ email: PATIENT.email }))) await seed();
 await ensureDoctorLogin();
+await ensureAdminLogin();
 await mongoose.disconnect();
 
 console.log(`\nDatabase  ${host}/${DB_NAME}`);
 console.log(`API       http://localhost:${PORT}`);
 console.log(`Patient   ${PATIENT.email} / ${PATIENT.password}`);
+console.log(`Admin     ${ADMIN_LOGIN.email} / ${ADMIN_LOGIN.password} (admin workspace)`);
 console.log(`Doctor    ${DOCTOR_LOGIN.email} / ${DOCTOR_LOGIN.password} (doctor portal)\n`);
 await import('../../index.js');

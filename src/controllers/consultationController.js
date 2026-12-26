@@ -35,6 +35,7 @@ import {
   sendPaginatedList,
 } from '../utils/apiHelpers.js';
 import { broadcastToRoom } from '../config/websocket.js';
+import { isBookingAllowed } from '../utils/doctorVerification.js';
 import { buildPrescriptionDocument } from '../utils/prescriptionDocument.js';
 import { prescriptionPdfUrl } from '../utils/prescriptionDocumentStore.js';
 import { handleRefundWebhook } from '../utils/consultationRefunds.js';
@@ -75,7 +76,10 @@ const onlyBookableDoctors = async (doctors) => {
     : [];
   const readyIds = new Set(ready.map((u) => String(u._id)));
   return doctors.filter(
-    (doctor) => !doctor.deletedAt && (!doctor.userId || readyIds.has(String(doctor.userId))),
+    (doctor) =>
+      !doctor.deletedAt &&
+      isBookingAllowed(doctor) &&
+      (!doctor.userId || readyIds.has(String(doctor.userId))),
   );
 };
 

@@ -1093,11 +1093,26 @@ The doctor writes it with `PATCH /api/doctor/consultations/:id/prescription`, bo
 
 `utils/prescriptionRx.js` checks it (up to 20 medicines, each needs a name; at least one medicine, investigation or advice), stores it as `Consultation.rx`, and writes the same as text into `prescription`, which the app's prescription card and older app builds show. The older `{ prescription: "text" }` body still works and clears `rx`. Either way `prescribedAt` is stamped.
 
-`html` is a complete A4 page from `templates/prescriptionTemplate.js`: the doctor's letterhead (`education`, registration from `licenses`, which the doctor sets on `PUT /api/doctor/me`), the patient line (name, age/sex, patient ID `NU-…`), chief complaints and diagnosis, ℞ with a medicine table (1-0-1 style frequencies printed as morning/noon/night), investigations, advice, follow-up, the check QR code, an "Electronically signed by" block, and the Telemedicine Practice Guidelines note. A prescription without `rx` prints its text instead. `number` is `NURA-RX-` plus the last 8 characters of the consultation id. The app turns `html` into a PDF (`lib/prescriptionPdf.ts`), and the doctor portal prints it.
+`html` is a complete A4 page from `templates/prescriptionTemplate.js`: the doctor's letterhead (`education`, registration from `licenses`, set by the registration check, see "Doctor verification"), the patient line (name, age/sex, patient ID `NU-…`), chief complaints and diagnosis, ℞ with a medicine table (1-0-1 style frequencies printed as morning/noon/night), investigations, advice, follow-up, the check QR code, an "Electronically signed by" block, and the Telemedicine Practice Guidelines note. A prescription without `rx` prints its text instead. `number` is `NURA-RX-` plus the last 8 characters of the consultation id. The app turns `html` into a PDF (`lib/prescriptionPdf.ts`), and the doctor portal prints it.
 
 ### PATCH `/api/consultation/:id/cancel`
 
 Cancels a pending checkout, or a paid/active booking until its slot starts (a chat message or call before then doesn't block it). A paid booking is refunded automatically through Cashfree (see "Automatic consultation refunds" under Clinical Admin). Patients can't complete a session: the doctor does (`PATCH /api/doctor/consultations/:id/complete`, only once the slot has started), and the scheduler completes any paid/active session 3 hours after its slot ends (`completeOverdueConsultations` in `utils/consultationLifecycle.js`, on the hourly in-process tick and `POST /api/notifications/daily-tick`).
+
+### Doctor verification
+
+An admin checks a doctor's medical registration on the NMC's public Indian Medical Register (`utils/nmcRegister.js`; not a published API, so a manual check always exists). `Doctor.verification` is public: `{ status: unverified|verified, source: nmc_register|manual, registrationNumber, councilCode, councilName, registrationYear, qualifications, verifiedAt }`. The register's date of birth, father's name and address are never stored or returned.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/doctor/councils` | `{ councils: [{ code, name }], registerUrl }`; any signed-in user |
+| POST | `/api/doctor/admin/register-lookup` | `doctors.manage`. `{ registrationNumber, councilCode, name }` → `{ records, incomplete }`; each record has `recordId`, `nameMatch` (match/partial/mismatch) and `removed`. 503 when the register is down |
+| POST | `/api/doctor/admin/:id/verify` | `doctors.manage`. `{ method: "register", registrationNumber, councilCode, recordId, note? }` (the server reads the record again; `note` required on a name mismatch) or `{ method: "manual", registrationNumber, councilCode, note }`. 409 for a removed doctor or a registration already used. `POST /api/doctor/invite` takes the same object as `verification` |
+| POST | `/api/doctor/admin/:id/unverify` | `doctors.manage`. `{ note }` |
+| GET/POST | `/api/doctor/me/change-requests` | Doctor. Ask to change locked details: `{ reason, name?, specialty?, experience?, qualifications?, registrationNumber?, medicalCouncil? }`. One pending at a time; reviewed in `/api/admin/change-requests` (department `clinical`). An approved name or registration makes the doctor unverified again |
+| POST | `/api/doctor/me/change-requests/:id/cancel` | Doctor. Withdraw it |
+
+`PUT /api/doctor/me` answers 403 `PROFILE_LOCKED` (with `fields`) when name, specialty, experience, education or licenses would change. `DOCTOR_VERIFICATION_REQUIRED=true` hides unverified doctors from booking (off by default).
 
 ### Doctor availability (clinician portal)
 
