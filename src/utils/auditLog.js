@@ -15,6 +15,9 @@ export const AUDIT_ACTIONS = {
   USER_PREMIUM_REVOKED: 'user.premium_revoked',
   DOCTOR_INVITED: 'doctor.invited',
   DOCTOR_UPDATED: 'doctor.updated',
+  // Medical registration check (controllers/doctorVerificationController.js)
+  DOCTOR_VERIFIED: 'doctor.verified',
+  DOCTOR_VERIFICATION_REMOVED: 'doctor.verification_removed',
   DOCTOR_DEACTIVATED: 'doctor.deactivated',
   DOCTOR_INVITE_RESENT: 'doctor.invite_resent',
   DOCTOR_REACTIVATED: 'doctor.reactivated',

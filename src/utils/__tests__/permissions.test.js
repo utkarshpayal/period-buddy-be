@@ -61,6 +61,8 @@ test('approvers are scoped to their department', () => {
   assert.equal(canApproveDepartment('app_admin', 'app'), false);
   assert.ok(canApproveDepartment('admin', 'content'));
   assert.ok(canApproveDepartment('admin', 'app'));
+  assert.ok(canApproveDepartment('clinical_admin', 'clinical'));
+  assert.equal(canApproveDepartment('app_super_admin', 'clinical'), false);
 });
 
 test('doctor commission & payouts: only Super Admin and Clinical Admin', () => {

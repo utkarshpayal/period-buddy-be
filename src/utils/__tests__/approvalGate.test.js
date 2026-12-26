@@ -68,4 +68,8 @@ test('a request is only replayable while its requester keeps the same workspace 
   // removeStaff demotes to a plain app user
   assert.ok(requesterIneligibilityReason({ ...staff, role: 'user' }, request));
   assert.ok(requesterIneligibilityReason({ ...staff, role: 'content_super_admin' }, request));
+  // Doctors may ask about their own profile, but never inherit a staff request.
+  const doctor = { isActive: true, role: 'doctor' };
+  assert.equal(requesterIneligibilityReason(doctor, { requesterRole: 'doctor' }), null);
+  assert.ok(requesterIneligibilityReason(doctor, request));
 });

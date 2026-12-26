@@ -37,6 +37,45 @@ const doctorSchema = new mongoose.Schema(
     licenses: [{ type: String, trim: true }],
     hospital: { type: String, trim: true },
 
+    /** Medical registration check (utils/doctorVerification.js). Patients see
+     * this block, so nothing internal belongs in it. Only an admin's check
+     * makes it `verified`; a new name or registration number takes it back. */
+    verification: {
+      // A subdocument, so setting it replaces the old check instead of merging into it.
+      type: new mongoose.Schema(
+        {
+          status: { type: String, enum: ['unverified', 'verified'], default: 'unverified' },
+          /** nmc_register = matched on the NMC register; manual = checked by staff. */
+          source: { type: String, enum: ['nmc_register', 'manual'] },
+          registrationNumber: { type: String, trim: true },
+          councilCode: { type: String, trim: true },
+          councilName: { type: String, trim: true },
+          registrationYear: { type: Number },
+          /** As the register lists them (empty for a manual check). */
+          qualifications: { type: [String], default: undefined },
+          verifiedAt: { type: Date },
+        },
+        { _id: false },
+      ),
+      default: () => ({}),
+    },
+    /** Who checked it and how; staff only. `key` (council + digits) keeps one
+     * registration from being used by two doctors. */
+    verificationReview: {
+      type: new mongoose.Schema(
+        {
+          key: String,
+          registeredName: String,
+          nameMatch: String,
+          note: String,
+          verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+      select: false,
+    },
+
     isAvailable: { type: Boolean, default: true },
 
     /** Booking rules the doctor sets on the portal's Availability page:
@@ -66,5 +105,10 @@ const doctorSchema = new mongoose.Schema(
 );
 
 doctorSchema.index({ isAvailable: 1, rating: -1 });
+// Two admins verifying the same registration at once: the second one fails.
+doctorSchema.index(
+  { 'verificationReview.key': 1 },
+  { unique: true, partialFilterExpression: { 'verificationReview.key': { $type: 'string' } } },
+);
 
 export default mongoose.model('Doctor', doctorSchema);
